@@ -88,7 +88,11 @@ export const LoginPage: React.FC = () => {
       await login(email.trim().toLowerCase(), password);
       // Redirect handled by useEffect above
     } catch (err: any) {
-      const message = err.response?.data?.message || 'Login failed. Please check your credentials.';
+      const message =
+        err.response?.data?.message ||
+        (!err.response
+          ? 'Cannot reach the server. Please check your connection and try again.'
+          : 'Login failed. Please check your credentials.');
       setError(message);
     } finally {
       setIsLoading(false);

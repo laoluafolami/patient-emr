@@ -157,7 +157,13 @@ export const forgotPassword = async (req: Request, res: Response, next: NextFunc
         },
       });
 
-      const resetUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/reset-password?token=${resetToken}`;
+      // Prefer the origin the user is actually on (e.g. a preview/proxy URL) so the
+      // emailed link points back at the same deployment.
+      const frontendUrl = (req.headers.origin || process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
+      const resetUrl = `${frontendUrl}/reset-password?token=${resetToken}`;
+      if (process.env.NODE_ENV !== 'production') {
+        console.log('🔑 Password reset link:', resetUrl);
+      }
       const template = emailTemplates.passwordReset(user.firstName, resetUrl);
 
       await sendEmail({

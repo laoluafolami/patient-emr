@@ -1,6 +1,8 @@
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
 
-const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:3001/api';
+// Relative by default so the page can be served from any origin (CRA "proxy" in dev,
+// or a reverse proxy in front of the build) without the browser calling localhost directly.
+const API_BASE_URL = process.env.REACT_APP_API_URL || '/api';
 const TOKEN_KEY = process.env.REACT_APP_JWT_STORAGE_KEY || 'emr_auth_token';
 
 // Create axios instance
