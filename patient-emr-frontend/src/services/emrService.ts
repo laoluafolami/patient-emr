@@ -1,0 +1,503 @@
+import apiClient from './apiClient';
+
+// ── Shared types ────────────────────────────────────────────────────────────
+export type Role = 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN';
+
+export interface UserBrief {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email?: string;
+  phone?: string | null;
+  role?: Role;
+  dateOfBirth?: string | null;
+  doctorProfile?: { specialization?: string; department?: string } | null;
+  nurseProfile?: { department?: string } | null;
+  patientProfile?: PatientProfileInfo | null;
+  _count?: { patientAppointments?: number; receivedMessages?: number };
+}
+
+export interface PatientProfileInfo {
+  id?: string;
+  patientId: string;
+  bloodType?: string | null;
+  allergies?: string | null;
+  emergencyContact?: string | null;
+  emergencyPhone?: string | null;
+  address?: string | null;
+  insuranceNumber?: string | null;
+}
+
+export interface AppointmentDoctor {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email?: string;
+  doctorProfile?: { specialization?: string; department?: string } | null;
+}
+
+export interface Appointment {
+  id: string;
+  patientId: string;
+  doctorId: string;
+  scheduledAt: string;
+  duration: number;
+  status: 'SCHEDULED' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW' | string;
+  reason?: string | null;
+  notes?: string | null;
+  patient?: UserBrief;
+  doctor?: AppointmentDoctor;
+  consultation?: { id: string; status?: string } | null;
+  createdAt?: string;
+}
+
+export interface TimeSlot {
+  label: string;
+  scheduledAt: string;
+  available: boolean;
+}
+
+export interface VitalSign {
+  id: string;
+  patientProfileId: string;
+  nurseProfileId?: string | null;
+  temperature?: number | null;
+  systolicBP?: number | null;
+  diastolicBP?: number | null;
+  heartRate?: number | null;
+  respiratoryRate?: number | null;
+  oxygenSaturation?: number | null;
+  weight?: number | null;
+  height?: number | null;
+  notes?: string | null;
+  recordedAt: string;
+  patientProfile?: { patientId?: string; user?: UserBrief } | null;
+  nurseProfile?: { user?: UserBrief } | null;
+}
+
+export interface LabValue {
+  value: string;
+  flag?: 'normal' | 'high' | 'low' | string;
+}
+
+export type LabResultsMap = Record<string, LabValue>;
+
+export interface LabResult {
+  id: string;
+  patientProfileId: string;
+  doctorProfileId?: string | null;
+  testName: string;
+  testDate: string;
+  status: 'PENDING' | 'COMPLETED' | 'REVIEWED' | string;
+  results?: string | null;
+  fileUrl?: string | null;
+  notes?: string | null;
+  createdAt?: string;
+  patientProfile?: { patientId?: string; user?: UserBrief } | null;
+  doctorProfile?: { user?: UserBrief; specialization?: string } | null;
+}
+
+export interface Prescription {
+  id: string;
+  patientProfileId: string;
+  doctorProfileId?: string | null;
+  medicationName: string;
+  dosage: string;
+  frequency: string;
+  startDate: string;
+  endDate?: string | null;
+  instructions?: string | null;
+  isActive: boolean;
+  createdAt?: string;
+  patientProfile?: { patientId?: string; user?: UserBrief } | null;
+  doctorProfile?: { user?: UserBrief; specialization?: string } | null;
+}
+
+export interface Message {
+  id: string;
+  senderId: string;
+  receiverId: string;
+  subject?: string | null;
+  content: string;
+  isRead: boolean;
+  readAt?: string | null;
+  createdAt: string;
+  sender?: UserBrief | null;
+  receiver?: UserBrief | null;
+}
+
+export interface Contact {
+  id: string;
+  firstName: string;
+  lastName: string;
+  role: Role;
+  doctorProfile?: { specialization?: string; department?: string } | null;
+  nurseProfile?: { department?: string } | null;
+}
+
+export interface PatientRecord {
+  id: string;
+  patientProfileId: string;
+  nurseProfileId?: string | null;
+  chiefComplaint?: string | null;
+  symptoms?: string | null;
+  observations?: string | null;
+  notes?: string | null;
+  recordedAt: string;
+  patientProfile?: { patientId?: string; user?: UserBrief } | null;
+  nurseProfile?: { user?: UserBrief } | null;
+}
+
+export interface Consultation {
+  id: string;
+  patientProfileId: string;
+  doctorProfileId: string;
+  appointmentId?: string | null;
+  chiefComplaint?: string | null;
+  diagnosis?: string | null;
+  notes?: string | null;
+  followUpDate?: string | null;
+  status: 'in_progress' | 'completed' | string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  createdAt?: string;
+  patientProfile?: { patientId?: string; bloodType?: string; allergies?: string; user?: UserBrief } | null;
+  doctorProfile?: { specialization?: string; user?: UserBrief } | null;
+  reports?: Report[];
+  appointment?: { id: string; scheduledAt?: string; status?: string } | null;
+}
+
+export interface Report {
+  id: string;
+  consultationId?: string | null;
+  doctorProfileId?: string | null;
+  title: string;
+  content: string;
+  createdAt: string;
+  doctorProfile?: { specialization?: string; user?: UserBrief } | null;
+  consultation?: {
+    id: string;
+    status?: string;
+    startedAt?: string | null;
+    completedAt?: string | null;
+    chiefComplaint?: string | null;
+    diagnosis?: string | null;
+    patientProfile?: { patientId?: string; user?: UserBrief } | null;
+  } | null;
+}
+
+export interface PatientDashboardData {
+  profile: PatientProfileInfo;
+  upcomingAppointments: Appointment[];
+  pastAppointments: Appointment[];
+  latestVitals: VitalSign[];
+  labResults: LabResult[];
+  prescriptions: Prescription[];
+  recentMessages: Message[];
+  unreadMessages: number;
+  records: PatientRecord[];
+}
+
+export interface DoctorDashboardData {
+  doctorProfile: { doctorId?: string; specialization?: string; department?: string } | null;
+  todayAppointments: Appointment[];
+  upcomingAppointments: Appointment[];
+  recentConsultations: Consultation[];
+  totalPatients: number;
+  consultationsToday: number;
+  completedToday: number;
+  recentReports: Report[];
+  pendingLabs: number;
+  unreadMessages: number;
+}
+
+export interface NurseDashboardData {
+  nurseProfile: { nurseId?: string; department?: string } | null;
+  todayAppointments: Appointment[];
+  totalPatients: number;
+  vitalsToday: number;
+  recentVitals: VitalSign[];
+  recentRecords: PatientRecord[];
+  unreadMessages: number;
+}
+
+export interface ActivityLogItem {
+  id: string;
+  userId?: string | null;
+  action: string;
+  resource?: string | null;
+  resourceId?: string | null;
+  details?: string | null;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+  createdAt: string;
+  user?: { id?: string; firstName: string; lastName: string; role: Role } | null;
+}
+
+export interface AdminDashboardData {
+  stats: {
+    totalUsers: number;
+    activeUsers: number;
+    usersByRole: Partial<Record<Role, number>>;
+    appointmentsToday: number;
+    totalAppointments: number;
+    eventsToday: number;
+    failedLogins24h: number;
+    activeSessions: number;
+  };
+  recentUsers: Array<{ id: string; firstName: string; lastName: string; email: string; role: Role; status: string; createdAt: string }>;
+  recentActivity: ActivityLogItem[];
+}
+
+export interface SystemSettingValues {
+  appointmentDuration: number;
+  maxPerDay: number;
+  advanceBookingDays: number;
+  sessionTimeout: number;
+  maxLoginAttempts: number;
+  passwordExpiryDays: number;
+  require2FA: boolean;
+  emailNotifications: boolean;
+  appointmentReminders: boolean;
+  labResultAlerts: boolean;
+  systemAlerts: boolean;
+  labResultsRetention: number;
+  activityLogsRetention: number;
+  backupFrequency: string;
+}
+
+export interface SystemServiceStatus {
+  key: string;
+  name: string;
+  icon?: string;
+  status: 'operational' | 'degraded' | 'down' | string;
+  uptime: string;
+  responseTime: string;
+  detail?: string;
+}
+
+export interface SystemMonitorData {
+  generatedAt: string;
+  overall: string;
+  services: SystemServiceStatus[];
+  metrics: Record<string, any>;
+  responseSeries: Array<{ hour: string; avgMs: number; count: number }>;
+  sampleCount: number;
+  sessions: Array<{ id: string; user: string; role: Role; loginTime: string; expiresAt: string; ip?: string }>;
+}
+
+export interface PatientOverview {
+  patient: UserBrief;
+  assignedDoctor?: AppointmentDoctor | null;
+  latestVitals?: VitalSign | null;
+  vitals: VitalSign[];
+  records: PatientRecord[];
+  consultations: Consultation[];
+  prescriptions: Prescription[];
+  labs: LabResult[];
+  appointments: Appointment[];
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+export const parseLabResults = (raw?: string | null): LabResultsMap => {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const out: LabResultsMap = {};
+      Object.entries(parsed).forEach(([key, val]) => {
+        if (val && typeof val === 'object' && 'value' in (val as any)) {
+          out[key] = { value: String((val as any).value), flag: (val as any).flag || 'normal' };
+        } else {
+          out[key] = { value: String(val), flag: 'normal' };
+        }
+      });
+      return out;
+    }
+    return { Result: { value: String(parsed), flag: 'normal' } };
+  } catch {
+    return { Result: { value: raw, flag: 'normal' } };
+  }
+};
+
+export const fullName = (u?: { firstName?: string; lastName?: string } | null, fallback = 'Unknown') =>
+  u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() || fallback : fallback;
+
+export const apiMessage = (err: any, fallback = 'Something went wrong. Please try again.') =>
+  err?.response?.data?.message || err?.message || fallback;
+
+// ── Endpoints ───────────────────────────────────────────────────────────────
+export const dashboardService = {
+  get: async () => (await apiClient.get('/dashboard')).data.data,
+};
+
+export const appointmentService = {
+  list: async (params?: Record<string, string | number>) =>
+    (await apiClient.get<{ success: boolean; data: Appointment[] }>('/appointments', { params })).data.data,
+  doctors: async () =>
+    (await apiClient.get<{ success: boolean; data: AppointmentDoctor[] }>('/appointments/doctors/available')).data.data,
+  slots: async (doctorId: string, date: string) =>
+    (await apiClient.get<{ success: boolean; data: { slots: TimeSlot[] } }>('/appointments/slots', { params: { doctorId, date } })).data.data.slots,
+  create: async (payload: { doctorId: string; scheduledAt: string; duration?: number; reason?: string; notes?: string }) =>
+    (await apiClient.post('/appointments', payload)).data,
+  update: async (id: string, payload: Partial<{ scheduledAt: string; duration: number; status: string; reason: string; notes: string }>) =>
+    (await apiClient.patch(`/appointments/${id}`, payload)).data,
+  cancel: async (id: string) => (await apiClient.delete(`/appointments/${id}`)).data,
+};
+
+export const vitalService = {
+  list: async (params?: Record<string, string | number>) =>
+    (await apiClient.get<{ success: boolean; data: { vitals: VitalSign[] } }>('/vitals', { params })).data.data.vitals,
+  create: async (payload: {
+    patientId: string;
+    temperature?: number | null;
+    systolicBP?: number | null;
+    diastolicBP?: number | null;
+    heartRate?: number | null;
+    respiratoryRate?: number | null;
+    oxygenSaturation?: number | null;
+    weight?: number | null;
+    height?: number | null;
+    notes?: string | null;
+  }) => (await apiClient.post('/vitals', payload)).data,
+};
+
+export const recordService = {
+  list: async (params?: Record<string, string | number>) =>
+    (await apiClient.get<{ success: boolean; data: { records: PatientRecord[] } }>('/records', { params })).data.data.records,
+  create: async (payload: { patientId: string; chiefComplaint?: string; symptoms?: string; observations?: string; notes?: string }) =>
+    (await apiClient.post('/records', payload)).data,
+};
+
+export const labService = {
+  list: async (params?: Record<string, string | number>) =>
+    (await apiClient.get<{ success: boolean; data: { labs: LabResult[] } }>('/labs', { params })).data.data.labs,
+  create: async (payload: { patientId: string; testName: string; results?: string; notes?: string; testDate?: string; status?: string }) =>
+    (await apiClient.post('/labs', payload)).data,
+  update: async (id: string, payload: Partial<{ testName: string; results: string; notes: string; status: string; testDate: string }>) =>
+    (await apiClient.patch(`/labs/${id}`, payload)).data,
+};
+
+export const prescriptionService = {
+  list: async (params?: Record<string, string | number>) =>
+    (await apiClient.get<{ success: boolean; data: { prescriptions: Prescription[] } }>('/prescriptions', { params })).data.data.prescriptions,
+  create: async (payload: {
+    patientId: string;
+    medicationName: string;
+    dosage: string;
+    frequency: string;
+    instructions?: string;
+    startDate?: string;
+    endDate?: string;
+    isActive?: boolean;
+  }) => (await apiClient.post('/prescriptions', payload)).data,
+  update: async (id: string, payload: Partial<{ dosage: string; frequency: string; instructions: string; endDate: string | null; isActive: boolean }>) =>
+    (await apiClient.patch(`/prescriptions/${id}`, payload)).data,
+};
+
+export const consultationService = {
+  list: async (params?: Record<string, string | number>) =>
+    (await apiClient.get<{ success: boolean; data: { consultations: Consultation[] } }>('/consultations', { params })).data.data.consultations,
+  get: async (id: string) => (await apiClient.get<{ success: boolean; data: { consultation: Consultation } }>(`/consultations/${id}`)).data.data.consultation,
+  create: async (payload: {
+    patientId: string;
+    appointmentId?: string;
+    chiefComplaint?: string;
+    diagnosis?: string;
+    notes?: string;
+    followUpDate?: string;
+    status?: 'in_progress' | 'completed';
+  }) => (await apiClient.post('/consultations', payload)).data,
+  update: async (id: string, payload: Partial<{ chiefComplaint: string; diagnosis: string; notes: string; followUpDate: string | null; status: string }>) =>
+    (await apiClient.patch(`/consultations/${id}`, payload)).data,
+};
+
+export const reportService = {
+  list: async (params?: Record<string, string | number>) =>
+    (await apiClient.get<{ success: boolean; data: { reports: Report[] } }>('/reports', { params })).data.data.reports,
+  create: async (payload: { title: string; content: string; consultationId?: string; patientId?: string }) =>
+    (await apiClient.post('/reports', payload)).data,
+  update: async (id: string, payload: Partial<{ title: string; content: string }>) => (await apiClient.patch(`/reports/${id}`, payload)).data,
+  remove: async (id: string) => (await apiClient.delete(`/reports/${id}`)).data,
+};
+
+export const messageService = {
+  list: async () => (await apiClient.get<{ success: boolean; data: { messages: Message[]; unreadCount: number } }>('/messages')).data.data,
+  contacts: async () => (await apiClient.get<{ success: boolean; data: { contacts: Contact[] } }>('/messages/contacts')).data.data.contacts,
+  send: async (payload: { receiverId: string; subject?: string; content: string }) => (await apiClient.post('/messages', payload)).data,
+  markRead: async (id: string) => (await apiClient.patch(`/messages/${id}/read`)).data,
+  markAllRead: async () => (await apiClient.patch('/messages/read-all')).data,
+};
+
+export const patientService = {
+  list: async (params?: Record<string, string | number>) =>
+    (await apiClient.get<{ success: boolean; data: { patients: UserBrief[] } }>('/patients', { params })).data.data.patients,
+  overview: async (id: string) => (await apiClient.get<{ success: boolean; data: PatientOverview }>(`/patients/${id}/overview`)).data.data,
+};
+
+export const activityLogService = {
+  list: async (params?: { limit?: number; offset?: number }) =>
+    (await apiClient.get<{ success: boolean; data: { logs: ActivityLogItem[]; total: number } }>('/activity-logs', { params })).data.data,
+};
+
+export const settingsService = {
+  get: async () => (await apiClient.get<{ success: boolean; data: { settings: SystemSettingValues } }>('/settings')).data.data.settings,
+  update: async (payload: Partial<SystemSettingValues>) =>
+    (await apiClient.put<{ success: boolean; message: string; data: { settings: SystemSettingValues } }>('/settings', payload)).data,
+};
+
+export const systemService = {
+  monitor: async () => (await apiClient.get<{ success: boolean; data: SystemMonitorData }>('/system/monitor')).data.data,
+  revokeSession: async (id: string) => (await apiClient.post(`/system/sessions/${id}/logout`)).data,
+};
+
+export const userService = {
+  list: async (params?: Record<string, string | number>) =>
+    (await apiClient.get<{ success: boolean; data: { users: any[]; total?: number } }>('/users', { params })).data.data,
+  create: async (payload: { email: string; firstName: string; lastName: string; role: Role; phone?: string; dateOfBirth?: string }) =>
+    (await apiClient.post('/users', payload)).data,
+  update: async (id: string, payload: Partial<{ firstName: string; lastName: string; phone: string | null; dateOfBirth: string | null; status: string }>) =>
+    (await apiClient.put(`/users/${id}`, payload)).data,
+  activate: async (id: string) => (await apiClient.post(`/users/${id}/activate`)).data,
+  deactivate: async (id: string) => (await apiClient.post(`/users/${id}/deactivate`)).data,
+  resetPassword: async (id: string) => (await apiClient.post(`/users/${id}/reset-password`)).data,
+};
+
+// ── Formatting helpers ──────────────────────────────────────────────────────
+export const formatDate = (value?: string | null): string => {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+export const formatDateTime = (value?: string | null): { date: string; time: string } => {
+  if (!value) return { date: '—', time: '' };
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return { date: '—', time: '' };
+  return {
+    date: d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
+    time: d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+  };
+};
+
+export const relativeTime = (value?: string | null): string => {
+  if (!value) return '';
+  const diff = Math.max(0, Date.now() - new Date(value).getTime());
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d ago`;
+  return formatDate(value);
+};
+
+/** Formats a Date as `YYYY-MM-DD` in local time (for slot queries and date inputs). */
+export const toDateInput = (d: Date): string => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};

@@ -22,6 +22,12 @@ router.post('/:id/reset-password', adminOnly, adminResetPassword);
 router.post('/:id/deactivate', adminOnly, deactivateUser);
 router.post('/:id/activate', adminOnly, activateUser);
 
+// Current user's profile (alias so `/users/profile` resolves before `/:id`)
+router.get('/profile', (req, _res, next) => {
+  req.params.id = req.user!.userId;
+  next();
+}, getUserById);
+
 // Admin or self
 router.get('/:id', getUserById);
 router.put('/:id', updateUser);

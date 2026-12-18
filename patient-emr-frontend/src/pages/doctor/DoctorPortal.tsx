@@ -6,6 +6,7 @@ import { PatientsPage } from './PatientsPage';
 import { ConsultationPage } from './ConsultationPage';
 import { DoctorLabResultsPage } from './LabResultsPage';
 import { ReportsPage } from './ReportsPage';
+import { DoctorPrescriptionsPage } from './PrescriptionsPage';
 import { SchedulePage } from './SchedulePage';
 import { DoctorMessagesPage } from './DoctorMessagesPage';
 import { ProfilePage } from '../shared/ProfilePage';
@@ -38,7 +39,6 @@ const navItems: NavItem[] = [
     label: 'Lab Results',
     path: '/doctor/lab-results',
     section: 'Clinical',
-    badge: 3,
     icon: <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" /></svg>,
   },
   {
@@ -71,14 +71,6 @@ const navItems: NavItem[] = [
   },
 ];
 
-const ComingSoon: React.FC<{ page: string }> = ({ page }) => (
-  <div className="flex flex-col items-center justify-center min-h-[60vh] text-center animate-fade-in">
-    <div className="text-5xl mb-4">🚧</div>
-    <h2 className="text-xl font-bold text-neutral-800 dark:text-neutral-100 mb-2">{page}</h2>
-    <p className="text-sm text-neutral-500 dark:text-neutral-400">This section is coming in the next phase.</p>
-  </div>
-);
-
 export const DoctorPortal: React.FC = () => (
   <DashboardLayout navItems={navItems} role="DOCTOR">
     <Routes>
@@ -87,7 +79,7 @@ export const DoctorPortal: React.FC = () => (
       <Route path="consultations" element={<ConsultationPage />} />
       <Route path="lab-results" element={<DoctorLabResultsPage />} />
       <Route path="reports" element={<ReportsPage />} />
-      <Route path="prescriptions" element={<ComingSoon page="Prescriptions" />} />
+      <Route path="prescriptions" element={<DoctorPrescriptionsPage />} />
       <Route path="schedule" element={<SchedulePage />} />
       <Route path="messages" element={<DoctorMessagesPage />} />
       <Route path="profile" element={<ProfilePage />} />

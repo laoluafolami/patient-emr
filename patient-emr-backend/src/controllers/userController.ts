@@ -193,6 +193,10 @@ export const getUserById = async (req: Request, res: Response, next: NextFunctio
   try {
     const { id } = req.params;
 
+    if (req.user?.role !== 'ADMIN' && req.user?.userId !== id) {
+      throw new ApiError(403, 'You can only view your own profile.');
+    }
+
     const user = await prisma.user.findUnique({
       where: { id },
       select: {
@@ -229,6 +233,14 @@ export const updateUser = async (req: Request, res: Response, next: NextFunction
   try {
     const { id } = req.params;
     const { firstName, lastName, phone, dateOfBirth, status } = req.body;
+
+    const isAdmin = req.user?.role === 'ADMIN';
+    if (!isAdmin && req.user?.userId !== id) {
+      throw new ApiError(403, 'You can only update your own profile.');
+    }
+    if (status && !isAdmin) {
+      throw new ApiError(403, 'Only administrators can change account status.');
+    }
 
     const user = await prisma.user.findUnique({ where: { id } });
     if (!user) {

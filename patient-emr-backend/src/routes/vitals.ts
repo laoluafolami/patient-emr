@@ -78,7 +78,10 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       take: 50,
       include: {
         patientProfile: {
-          include: { user: { select: { firstName: true, lastName: true } } },
+          include: { user: { select: { id: true, firstName: true, lastName: true } } },
+        },
+        nurseProfile: {
+          include: { user: { select: { id: true, firstName: true, lastName: true } } },
         },
       },
     });

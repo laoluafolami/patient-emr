@@ -1,127 +1,267 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { ToastContainer, useToast } from '../../components/Toast';
+import { EmptyState } from '../../components/dashboard/EmptyState';
+import {
+  AnimatedNumber,
+  AnimatePresence,
+  ErrorPanel,
+  MotionCard,
+  PageLoader,
+  PageTransition,
+  fadeUp,
+  motion,
+  staggerContainer,
+} from '../../components/motion';
+import { useApi } from '../../hooks/useApi';
+import {
+  appointmentService,
+  apiMessage,
+  fullName,
+  Appointment,
+} from '../../services/emrService';
 
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const HOURS = ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
 
-const appointments = [
-  { id: 1, patient: 'John Doe', type: 'Follow-up', day: 'Mon', time: '09:00', duration: 30, status: 'confirmed' },
-  { id: 2, patient: 'Mary Johnson', type: 'Consultation', day: 'Mon', time: '10:00', duration: 45, status: 'confirmed' },
-  { id: 3, patient: 'Robert Chen', type: 'Review', day: 'Tue', time: '14:00', duration: 30, status: 'scheduled' },
-  { id: 4, patient: 'Sarah Williams', type: 'New Patient', day: 'Wed', time: '09:00', duration: 60, status: 'scheduled' },
-  { id: 5, patient: 'David Brown', type: 'Follow-up', day: 'Thu', time: '11:00', duration: 30, status: 'confirmed' },
-  { id: 6, patient: 'John Doe', type: 'Lab Review', day: 'Fri', time: '15:00', duration: 20, status: 'scheduled' },
-];
+const STATUS_OPTIONS = ['SCHEDULED', 'CONFIRMED', 'COMPLETED', 'CANCELLED', 'NO_SHOW'];
 
 const statusColors: Record<string, string> = {
-  confirmed: 'bg-secondary-100 text-secondary-700 dark:bg-secondary-900/40 dark:text-secondary-300',
-  scheduled: 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300',
-  cancelled: 'bg-error-100 text-error-700 dark:bg-error-900/40 dark:text-error-300',
+  CONFIRMED: 'bg-secondary-100 text-secondary-700 dark:bg-secondary-900/40 dark:text-secondary-300',
+  SCHEDULED: 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300',
+  COMPLETED: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400',
+  CANCELLED: 'bg-error-100 text-error-700 dark:bg-error-900/40 dark:text-error-300',
+  NO_SHOW: 'bg-accent-100 text-accent-700 dark:bg-accent-900/40 dark:text-accent-300',
 };
 
+const startOfWeek = (d: Date) => {
+  const copy = new Date(d);
+  copy.setHours(0, 0, 0, 0);
+  const day = (copy.getDay() + 6) % 7; // Monday = 0
+  copy.setDate(copy.getDate() - day);
+  return copy;
+};
+
+const dayKey = (d: Date) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const fmtTime = (d: string) =>
+  new Date(d).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+const hourSlot = (d: string) => `${String(new Date(d).getHours()).padStart(2, '0')}:00`;
+
 export const SchedulePage: React.FC = () => {
+  const { toasts, success, error: toastError, removeToast } = useToast();
   const [view, setView] = useState<'week' | 'list'>('list');
-  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  const { data, loading, error, reload } = useApi<Appointment[]>(() => appointmentService.list({ limit: 200 }), []);
+
+  const today = useMemo(() => new Date(), []);
+  const weekStart = useMemo(() => startOfWeek(today), [today]);
+  const weekDays = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(weekStart);
+      d.setDate(weekStart.getDate() + i);
+      return d;
+    }),
+    [weekStart]
+  );
+  const weekKeys = useMemo(() => new Set(weekDays.map(dayKey)), [weekDays]);
+
+  const weekAppointments = useMemo(
+    () =>
+      (data || [])
+        .filter((a) => a.status !== 'CANCELLED' && weekKeys.has(dayKey(new Date(a.scheduledAt))))
+        .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()),
+    [data, weekKeys]
+  );
+
+  if (loading) return <PageLoader label="Loading schedule…" />;
+  if (error || !data) return <ErrorPanel message={error || 'Schedule unavailable.'} onRetry={reload} />;
+
+  const confirmed = weekAppointments.filter((a) => a.status === 'CONFIRMED').length;
+  const scheduled = weekAppointments.filter((a) => a.status === 'SCHEDULED').length;
+
+  const handleStatusChange = async (apt: Appointment, status: string) => {
+    if (status === apt.status) return;
+    setUpdatingId(apt.id);
+    try {
+      await appointmentService.update(apt.id, { status });
+      success(`Appointment marked as ${status.toLowerCase().replace('_', ' ')}.`);
+      await reload();
+    } catch (err) {
+      toastError(apiMessage(err, 'Failed to update appointment status.'));
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const stats = [
+    { label: 'This Week', value: weekAppointments.length, icon: '📅', color: 'from-purple-500 to-indigo-400' },
+    { label: 'Confirmed', value: confirmed, icon: '✅', color: 'from-secondary-500 to-green-400' },
+    { label: 'Scheduled', value: scheduled, icon: '🕐', color: 'from-primary-500 to-blue-400' },
+  ];
+
+  const todayKey = dayKey(today);
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-2xl font-bold font-headline text-neutral-900 dark:text-white">Schedule</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">{today}</p>
+    <PageTransition>
+      <div className="space-y-6">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="text-2xl font-bold font-headline text-neutral-900 dark:text-white">Schedule</h1>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
+              {today.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+            </p>
+          </div>
+          <div className="flex gap-1 p-1 bg-neutral-100 dark:bg-neutral-800 rounded-xl">
+            {(['list', 'week'] as const).map((v) => (
+              <button
+                key={v}
+                onClick={() => setView(v)}
+                className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all capitalize ${view === v ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-white shadow-elevation-1' : 'text-neutral-500 dark:text-neutral-400'}`}
+              >
+                {v === 'list' ? '📋 List' : '📅 Week'}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="flex gap-1 p-1 bg-neutral-100 dark:bg-neutral-800 rounded-xl">
-          {(['list', 'week'] as const).map(v => (
-            <button key={v} onClick={() => setView(v)}
-              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all capitalize ${view === v ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-white shadow-elevation-1' : 'text-neutral-500 dark:text-neutral-400'}`}>
-              {v === 'list' ? '📋 List' : '📅 Week'}
-            </button>
+
+        {/* Stats */}
+        <motion.div variants={staggerContainer} initial="hidden" animate="show" className="grid grid-cols-3 gap-4">
+          {stats.map((s) => (
+            <MotionCard key={s.label} className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-4 shadow-elevation-1">
+              <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${s.color} flex items-center justify-center text-lg mb-3`}>{s.icon}</div>
+              <p className="text-2xl font-bold text-neutral-900 dark:text-white">
+                <AnimatedNumber value={s.value} />
+              </p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">{s.label}</p>
+            </MotionCard>
           ))}
-        </div>
-      </div>
+        </motion.div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-3 gap-4">
-        {[
-          { label: 'This Week', value: appointments.length, icon: '📅', color: 'from-purple-500 to-indigo-400' },
-          { label: 'Confirmed', value: appointments.filter(a => a.status === 'confirmed').length, icon: '✅', color: 'from-secondary-500 to-green-400' },
-          { label: 'Scheduled', value: appointments.filter(a => a.status === 'scheduled').length, icon: '🕐', color: 'from-primary-500 to-blue-400' },
-        ].map(s => (
-          <div key={s.label} className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-4 shadow-elevation-1">
-            <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${s.color} flex items-center justify-center text-lg mb-3`}>{s.icon}</div>
-            <p className="text-2xl font-bold text-neutral-900 dark:text-white">{s.value}</p>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">{s.label}</p>
-          </div>
-        ))}
-      </div>
-
-      {view === 'list' ? (
-        /* List view */
-        <div className="space-y-3">
-          {DAYS.map(day => {
-            const dayApts = appointments.filter(a => a.day === day);
-            if (dayApts.length === 0) return null;
-            return (
-              <div key={day} className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 overflow-hidden">
-                <div className="px-5 py-3 bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-100 dark:border-neutral-800">
-                  <p className="text-sm font-bold text-neutral-700 dark:text-neutral-200">{day === 'Mon' ? 'Monday' : day === 'Tue' ? 'Tuesday' : day === 'Wed' ? 'Wednesday' : day === 'Thu' ? 'Thursday' : day === 'Fri' ? 'Friday' : day === 'Sat' ? 'Saturday' : 'Sunday'}</p>
+        <AnimatePresence mode="wait">
+          {view === 'list' ? (
+            <motion.div key="list" variants={fadeUp} initial="hidden" animate="show" exit="exit" className="space-y-3">
+              {weekAppointments.length === 0 ? (
+                <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 p-8">
+                  <EmptyState icon="📅" title="No appointments this week" description="Appointments booked for you this week will appear here." />
                 </div>
-                <div className="divide-y divide-neutral-50 dark:divide-neutral-800">
-                  {dayApts.map(apt => (
-                    <div key={apt.id} className="flex items-center gap-4 px-5 py-3.5 hover:bg-purple-50/40 dark:hover:bg-purple-950/10 transition-colors">
-                      <div className="text-right w-14 flex-shrink-0">
-                        <p className="text-sm font-bold text-neutral-700 dark:text-neutral-200">{apt.time}</p>
-                        <p className="text-[10px] text-neutral-400">{apt.duration}min</p>
+              ) : (
+                weekDays.map((day, idx) => {
+                  const key = dayKey(day);
+                  const dayApts = weekAppointments.filter((a) => dayKey(new Date(a.scheduledAt)) === key);
+                  if (dayApts.length === 0) return null;
+                  return (
+                    <motion.div
+                      key={key}
+                      layout
+                      className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 overflow-hidden"
+                    >
+                      <div className="px-5 py-3 bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-100 dark:border-neutral-800 flex items-center gap-2">
+                        <p className="text-sm font-bold text-neutral-700 dark:text-neutral-200">{DAY_LONG[idx]}</p>
+                        <span className="text-xs text-neutral-400">
+                          {day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                        </span>
+                        {key === todayKey && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">Today</span>
+                        )}
                       </div>
-                      <div className={`w-1 self-stretch rounded-full flex-shrink-0 ${apt.status === 'confirmed' ? 'bg-secondary-400' : 'bg-primary-400'}`} />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">{apt.patient}</p>
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400">{apt.type}</p>
-                      </div>
-                      <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full flex-shrink-0 ${statusColors[apt.status]}`}>{apt.status}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        /* Week grid view */
-        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[700px]">
-              <thead>
-                <tr className="border-b border-neutral-100 dark:border-neutral-800">
-                  <th className="w-16 px-3 py-3 text-xs font-semibold text-neutral-400 text-left">Time</th>
-                  {DAYS.map(d => (
-                    <th key={d} className="px-2 py-3 text-xs font-semibold text-neutral-600 dark:text-neutral-300 text-center">{d}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-50 dark:divide-neutral-800">
-                {HOURS.map(hour => (
-                  <tr key={hour} className="hover:bg-neutral-50/50 dark:hover:bg-neutral-800/30 transition-colors">
-                    <td className="px-3 py-2 text-xs font-mono text-neutral-400">{hour}</td>
-                    {DAYS.map(day => {
-                      const apt = appointments.find(a => a.day === day && a.time === hour);
-                      return (
-                        <td key={day} className="px-1 py-1 text-center">
-                          {apt && (
-                            <div className={`rounded-lg px-2 py-1.5 text-[10px] font-semibold text-left ${apt.status === 'confirmed' ? 'bg-secondary-100 text-secondary-700 dark:bg-secondary-900/40 dark:text-secondary-300' : 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300'}`}>
-                              <p className="truncate">{apt.patient}</p>
-                              <p className="opacity-70">{apt.type}</p>
+                      <div className="divide-y divide-neutral-50 dark:divide-neutral-800">
+                        {dayApts.map((apt) => (
+                          <div key={apt.id} className="flex items-center gap-4 px-5 py-3.5 hover:bg-purple-50/40 dark:hover:bg-purple-950/10 transition-colors flex-wrap">
+                            <div className="text-right w-14 flex-shrink-0">
+                              <p className="text-sm font-bold text-neutral-700 dark:text-neutral-200">{fmtTime(apt.scheduledAt)}</p>
+                              <p className="text-[10px] text-neutral-400">{apt.duration}min</p>
                             </div>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-    </div>
+                            <div className={`w-1 self-stretch rounded-full flex-shrink-0 min-h-[36px] ${apt.status === 'CONFIRMED' ? 'bg-secondary-400' : apt.status === 'COMPLETED' ? 'bg-neutral-300 dark:bg-neutral-600' : 'bg-primary-400'}`} />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-100 truncate">{fullName(apt.patient, 'Patient')}</p>
+                              <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">{apt.reason || 'Consultation'}</p>
+                            </div>
+                            <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full flex-shrink-0 ${statusColors[apt.status] || statusColors.SCHEDULED}`}>
+                              {apt.status.toLowerCase().replace('_', ' ')}
+                            </span>
+                            <select
+                              aria-label="Update appointment status"
+                              value={apt.status}
+                              disabled={updatingId === apt.id}
+                              onChange={(e) => void handleStatusChange(apt, e.target.value)}
+                              className="text-[11px] font-semibold rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-purple-500/40 disabled:opacity-50"
+                            >
+                              {STATUS_OPTIONS.map((s) => (
+                                <option key={s} value={s}>{s.charAt(0) + s.slice(1).toLowerCase().replace('_', ' ')}</option>
+                              ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    </motion.div>
+                  );
+                })
+              )}
+            </motion.div>
+          ) : (
+            /* Week grid view */
+            <motion.div
+              key="week"
+              variants={fadeUp}
+              initial="hidden"
+              animate="show"
+              exit="exit"
+              className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 overflow-hidden"
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[700px]">
+                  <thead>
+                    <tr className="border-b border-neutral-100 dark:border-neutral-800">
+                      <th className="w-16 px-3 py-3 text-xs font-semibold text-neutral-400 text-left">Time</th>
+                      {weekDays.map((d, i) => (
+                        <th
+                          key={DAY_SHORT[i]}
+                          className={`px-2 py-3 text-xs font-semibold text-center ${dayKey(d) === todayKey ? 'text-purple-600 dark:text-purple-400' : 'text-neutral-600 dark:text-neutral-300'}`}
+                        >
+                          {DAY_SHORT[i]}
+                          <span className="block text-[10px] font-normal text-neutral-400">{d.getDate()}</span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-50 dark:divide-neutral-800">
+                    {HOURS.map((hour) => (
+                      <tr key={hour} className="hover:bg-neutral-50/50 dark:hover:bg-neutral-800/30 transition-colors">
+                        <td className="px-3 py-2 text-xs font-mono text-neutral-400">{hour}</td>
+                        {weekDays.map((day, i) => {
+                          const apt = weekAppointments.find(
+                            (a) => dayKey(new Date(a.scheduledAt)) === dayKey(day) && hourSlot(a.scheduledAt) === hour
+                          );
+                          return (
+                            <td key={DAY_SHORT[i]} className="px-1 py-1 text-center align-top">
+                              {apt && (
+                                <div className={`rounded-lg px-2 py-1.5 text-[10px] font-semibold text-left ${statusColors[apt.status] || statusColors.SCHEDULED}`}>
+                                  <p className="truncate">{fullName(apt.patient, 'Patient')}</p>
+                                  <p className="opacity-70 truncate">{apt.reason || fmtTime(apt.scheduledAt)}</p>
+                                </div>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <ToastContainer toasts={toasts} onClose={removeToast} />
+      </div>
+    </PageTransition>
   );
 };

@@ -15,9 +15,18 @@ import patientRoutes from './routes/patients';
 import vitalsRoutes from './routes/vitals';
 import recordsRoutes from './routes/records';
 import appointmentRoutes from './routes/appointments';
+import labRoutes from './routes/labs';
+import prescriptionRoutes from './routes/prescriptions';
+import consultationRoutes from './routes/consultations';
+import reportRoutes from './routes/reports';
+import messageRoutes from './routes/messages';
+import dashboardRoutes from './routes/dashboard';
+import settingsRoutes from './routes/settings';
+import systemRoutes from './routes/system';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
+import { metricsMiddleware } from './middleware/metrics';
 
 // Initialize Express app
 const app: Express = express();
@@ -70,6 +79,7 @@ app.get('/health', (_req: Request, res: Response) => {
 // API ROUTES
 // ============================================================================
 
+app.use(metricsMiddleware);
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
@@ -77,6 +87,14 @@ app.use('/api/patients', patientRoutes);
 app.use('/api/vitals', vitalsRoutes);
 app.use('/api/records', recordsRoutes);
 app.use('/api/appointments', appointmentRoutes);
+app.use('/api/labs', labRoutes);
+app.use('/api/prescriptions', prescriptionRoutes);
+app.use('/api/consultations', consultationRoutes);
+app.use('/api/reports', reportRoutes);
+app.use('/api/messages', messageRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/settings', settingsRoutes);
+app.use('/api/system', systemRoutes);
 
 // ============================================================================
 // ERROR HANDLING

@@ -4,6 +4,8 @@ import { DashboardLayout, NavItem } from '../../layouts/DashboardLayout';
 import { NurseDashboard } from './NurseDashboard';
 import { VitalsPage } from './VitalsPage';
 import { PatientRecordsPage } from './PatientRecordsPage';
+import { NursePatientsPage } from './PatientsPage';
+import { NurseHistoryPage } from './HistoryPage';
 import { ProfilePage } from '../shared/ProfilePage';
 import { ChangePasswordPage } from '../shared/ChangePasswordPage';
 
@@ -45,22 +47,14 @@ const navItems: NavItem[] = [
   },
 ];
 
-const ComingSoon: React.FC<{ page: string }> = ({ page }) => (
-  <div className="flex flex-col items-center justify-center min-h-[60vh] text-center animate-fade-in">
-    <div className="text-5xl mb-4">🚧</div>
-    <h2 className="text-xl font-bold text-neutral-800 dark:text-neutral-100 mb-2">{page}</h2>
-    <p className="text-sm text-neutral-500 dark:text-neutral-400">This section is coming in the next phase.</p>
-  </div>
-);
-
 export const NursePortal: React.FC = () => (
   <DashboardLayout navItems={navItems} role="NURSE">
     <Routes>
       <Route path="dashboard" element={<NurseDashboard />} />
       <Route path="vitals" element={<VitalsPage />} />
       <Route path="patient-records" element={<PatientRecordsPage />} />
-      <Route path="patients" element={<ComingSoon page="My Patients" />} />
-      <Route path="history" element={<ComingSoon page="Entry History" />} />
+      <Route path="patients" element={<NursePatientsPage />} />
+      <Route path="history" element={<NurseHistoryPage />} />
       <Route path="profile" element={<ProfilePage />} />
       <Route path="change-password" element={<ChangePasswordPage />} />
       <Route path="*" element={<Navigate to="dashboard" replace />} />
