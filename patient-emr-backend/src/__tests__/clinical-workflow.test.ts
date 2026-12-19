@@ -294,6 +294,15 @@ describe('Front desk check-in, triage, consultation and lab workflow', () => {
   it('refuses a visit completion while results await review', async () => {
     const res = await api().post(`/api/visits/${visitId}/complete`).set(auth(tokens.doctor)).send({ diagnosis: 'Malaria' });
     expect(res.status).toBe(409);
+
+    // Signing the consultation directly must not bypass the lab review gate.
+    const consultation = await prisma.consultation.findUniqueOrThrow({ where: { visitId: visitId } });
+    const sign = await api().patch(`/api/consultations/${consultation.id}`).set(auth(tokens.doctor)).send({ status: 'completed' });
+    expect(sign.status).toBe(409);
+    const after = await prisma.visit.findUniqueOrThrow({ where: { id: visitId } });
+    expect(after.status).not.toBe('COMPLETED');
+    const consultAfter = await prisma.consultation.findUniqueOrThrow({ where: { id: consultation.id } });
+    expect(consultAfter.status).toBe('in_progress');
   });
 
   it('accepts a rejected upload type without crashing', async () => {
@@ -419,6 +428,21 @@ describe('Front desk check-in, triage, consultation and lab workflow', () => {
     const walkin = await api().post('/api/visits').set(auth(tokens.frontdesk)).send({ patientId: patient.id, reason: 'Walk-in review' });
     expect(walkin.status).toBe(201);
     await api().post(`/api/visits/${walkin.body.data.visit.id}/cancel`).set(auth(tokens.frontdesk)).send({ reason: 'Wrap up' });
+  });
+
+  it('lets reception search existing patients but not patients or lab staff', async () => {
+    const res = await api().get('/api/visits/patients/search?q=ada').set(auth(tokens.frontdesk));
+    expect(res.status).toBe(200);
+    expect(res.body.data.patients.some((p: any) => p.id === createdPatientId)).toBe(true);
+
+    const shortQuery = await api().get('/api/visits/patients/search?q=a').set(auth(tokens.frontdesk));
+    expect(shortQuery.status).toBe(200);
+    expect(shortQuery.body.data.patients).toEqual([]);
+
+    const patientBlocked = await api().get('/api/visits/patients/search?q=ada').set(auth(tokens.patient));
+    expect(patientBlocked.status).toBe(403);
+    const labBlocked = await api().get('/api/visits/patients/search?q=ada').set(auth(tokens.labtech));
+    expect(labBlocked.status).toBe(403);
   });
 
   it('rejects malformed visit payloads without crashing', async () => {

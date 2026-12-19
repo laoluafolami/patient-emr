@@ -200,6 +200,14 @@ router.patch('/:id', doctorOnly, async (req: Request, res: Response, next: NextF
     }
     if (Object.keys(data).length === 0) throw new ApiError(400, 'No changes were provided.');
 
+    // Signing a consultation that belongs to a visit must follow the same rules as POST /visits/:id/complete.
+    if (data.status === 'completed' && existing.visitId) {
+      const pendingLabs = await prisma.labOrder.count({
+        where: { visitId: existing.visitId, status: { in: ['ORDERED', 'SAMPLE_COLLECTED', 'RESULT_READY'] } },
+      });
+      if (pendingLabs > 0) throw new ApiError(409, 'Review all lab results before completing this visit.');
+    }
+
     const consultation = await prisma.$transaction(async (tx) => {
       const updated = await tx.consultation.update({ where: { id: existing.id }, data, include: consultationInclude });
       if (data.status === 'completed') {
@@ -207,10 +215,11 @@ router.patch('/:id', doctorOnly, async (req: Request, res: Response, next: NextF
           await tx.appointment.update({ where: { id: updated.appointmentId }, data: { status: 'COMPLETED' } });
         }
         if (updated.visitId) {
-          await tx.visit.updateMany({
-            where: { id: updated.visitId, status: { not: 'CANCELLED' } },
+          const claimed = await tx.visit.updateMany({
+            where: { id: updated.visitId, status: { in: ['IN_CONSULTATION', 'AWAITING_REVIEW'] } },
             data: { status: 'COMPLETED', completedAt: new Date() },
           });
+          if (claimed.count === 0) throw new ApiError(409, 'This visit is no longer active and cannot be completed.');
         }
       }
       return updated;

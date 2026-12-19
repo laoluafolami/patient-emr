@@ -48,7 +48,7 @@ export const visitInclude = {
     },
   },
   appointment: { select: { id: true, scheduledAt: true, status: true, duration: true, reason: true } },
-  consultation: { select: { id: true, status: true, diagnosis: true, chiefComplaint: true, startedAt: true, completedAt: true } },
+  consultation: { select: { id: true, status: true, diagnosis: true, chiefComplaint: true, notes: true, startedAt: true, completedAt: true } },
   vitalSigns: { orderBy: { recordedAt: 'desc' as const }, take: 1 },
   labOrders: {
     orderBy: { orderedAt: 'desc' as const },
@@ -285,6 +285,46 @@ router.post('/patients', reception, async (req: Request, res: Response, next: Ne
 
     await logActivity(req.user!.userId, 'PATIENT_REGISTERED', 'users', patient.id, { visitId: visit.id, hmoProvider }, req);
     res.status(201).json({ success: true, message: 'Patient registered and checked in for vitals.', data: { patient, visit } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/visits/patients/search?q= — reception looks up an existing patient for check-in
+router.get('/patients/search', reception, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const q = String(req.query.q || '').trim().slice(0, 80);
+    if (q.length < 2) {
+      res.json({ success: true, data: { patients: [] } });
+      return;
+    }
+    const patients = await prisma.user.findMany({
+      where: {
+        role: 'PATIENT',
+        status: 'ACTIVE',
+        OR: [
+          { firstName: { contains: q, mode: 'insensitive' } },
+          { lastName: { contains: q, mode: 'insensitive' } },
+          { phone: { contains: q, mode: 'insensitive' } },
+          { email: { contains: q, mode: 'insensitive' } },
+          { patientProfile: { is: { patientId: { contains: q, mode: 'insensitive' } } } },
+        ],
+      },
+      take: 10,
+      orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        phone: true,
+        dateOfBirth: true,
+        patientProfile: {
+          select: { patientId: true, hmoProvider: true, hmoPlan: true, hmoMemberId: true, bloodType: true },
+        },
+      },
+    });
+    res.json({ success: true, data: { patients } });
   } catch (error) {
     next(error);
   }
