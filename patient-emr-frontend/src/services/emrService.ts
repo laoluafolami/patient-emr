@@ -1,7 +1,7 @@
 import apiClient from './apiClient';
 
 // ── Shared types ────────────────────────────────────────────────────────────
-export type Role = 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN';
+export type Role = 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN';
 
 export interface UserBrief {
   id: string;
@@ -26,6 +26,9 @@ export interface PatientProfileInfo {
   emergencyPhone?: string | null;
   address?: string | null;
   insuranceNumber?: string | null;
+  hmoProvider?: string | null;
+  hmoPlan?: string | null;
+  hmoMemberId?: string | null;
 }
 
 export interface AppointmentDoctor {
@@ -93,6 +96,13 @@ export interface LabResult {
   fileUrl?: string | null;
   notes?: string | null;
   createdAt?: string;
+  labOrderId?: string | null;
+  resultedAt?: string | null;
+  resultedById?: string | null;
+  reviewedAt?: string | null;
+  attachmentName?: string | null;
+  attachmentMime?: string | null;
+  resultedBy?: UserBrief | null;
   patientProfile?: { patientId?: string; user?: UserBrief } | null;
   doctorProfile?: { user?: UserBrief; specialization?: string } | null;
 }
@@ -461,6 +471,202 @@ export const userService = {
   activate: async (id: string) => (await apiClient.post(`/users/${id}/activate`)).data,
   deactivate: async (id: string) => (await apiClient.post(`/users/${id}/deactivate`)).data,
   resetPassword: async (id: string) => (await apiClient.post(`/users/${id}/reset-password`)).data,
+};
+
+// ── Visit / clinical workflow types ─────────────────────────────────────────
+export type VisitStatus =
+  | 'WAITING'
+  | 'TRIAGED'
+  | 'ASSIGNED'
+  | 'IN_CONSULTATION'
+  | 'IN_LAB'
+  | 'AWAITING_REVIEW'
+  | 'COMPLETED'
+  | 'CANCELLED';
+
+export type LabOrderStatus = 'ORDERED' | 'SAMPLE_COLLECTED' | 'RESULT_READY' | 'REVIEWED' | 'CANCELLED';
+
+export interface LabOrder {
+  id: string;
+  visitId?: string | null;
+  patientProfileId: string;
+  orderedById: string;
+  sampleCollectedById?: string | null;
+  resultedById?: string | null;
+  reviewedById?: string | null;
+  status: LabOrderStatus;
+  tests: string[];
+  clinicalNotes?: string | null;
+  sampleType?: string | null;
+  orderedAt: string;
+  sampleCollectedAt?: string | null;
+  resultedAt?: string | null;
+  reviewedAt?: string | null;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
+  patientProfile?: {
+    patientId?: string;
+    hmoProvider?: string | null;
+    user?: UserBrief | null;
+  } | null;
+  visit?: {
+    id: string;
+    status: VisitStatus;
+    reason?: string | null;
+    doctorId?: string | null;
+    doctor?: { id: string; firstName: string; lastName: string } | null;
+  } | null;
+  orderedBy?: UserBrief | null;
+  sampleCollectedBy?: UserBrief | null;
+  resultedBy?: UserBrief | null;
+  reviewedBy?: UserBrief | null;
+  results: LabResult[];
+}
+
+export interface Visit {
+  id: string;
+  patientId: string;
+  doctorId?: string | null;
+  appointmentId?: string | null;
+  status: VisitStatus;
+  reason?: string | null;
+  checkedInAt: string;
+  checkedInById?: string | null;
+  triagedAt?: string | null;
+  assignedAt?: string | null;
+  assignedById?: string | null;
+  startedAt?: string | null;
+  labSentAt?: string | null;
+  completedAt?: string | null;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
+  patient?: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    email?: string;
+    phone?: string | null;
+    dateOfBirth?: string | null;
+    patientProfile?: PatientProfileInfo | null;
+  } | null;
+  doctor?: { id: string; firstName: string; lastName: string; doctorProfile?: { specialization?: string; department?: string } | null } | null;
+  appointment?: { id: string; scheduledAt: string; status: string; duration?: number; reason?: string | null } | null;
+  consultation?: { id: string; status?: string; diagnosis?: string | null; chiefComplaint?: string | null; notes?: string | null; startedAt?: string; completedAt?: string | null } | null;
+  vitalSigns?: VitalSign[];
+  labOrders?: LabOrder[];
+}
+
+export interface ExistingPatient {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone?: string | null;
+  dateOfBirth?: string | null;
+  patientProfile?: {
+    patientId?: string;
+    hmoProvider?: string | null;
+    hmoPlan?: string | null;
+    hmoMemberId?: string | null;
+    bloodType?: string | null;
+  } | null;
+}
+
+export interface PatientRegistrationPayload {
+  firstName: string;
+  lastName: string;
+  phone?: string;
+  email?: string;
+  dateOfBirth?: string;
+  address?: string;
+  hmoProvider?: string;
+  hmoPlan?: string;
+  hmoMemberId?: string;
+  insuranceNumber?: string;
+  reason?: string;
+}
+
+export interface TriagePayload {
+  temperature?: number | null;
+  systolicBP?: number | null;
+  diastolicBP?: number | null;
+  heartRate?: number | null;
+  respiratoryRate?: number | null;
+  oxygenSaturation?: number | null;
+  weight?: number | null;
+  height?: number | null;
+  notes?: string | null;
+}
+
+export interface CreateLabOrderPayload {
+  visitId: string;
+  tests: string[];
+  clinicalNotes?: string;
+  sampleType?: string;
+}
+
+export const visitStatusLabel: Record<VisitStatus, string> = {
+  WAITING: 'Waiting for vitals',
+  TRIAGED: 'Ready for doctor',
+  ASSIGNED: 'Assigned to doctor',
+  IN_CONSULTATION: 'With doctor',
+  IN_LAB: 'In laboratory',
+  AWAITING_REVIEW: 'Results ready for review',
+  COMPLETED: 'Completed',
+  CANCELLED: 'Cancelled',
+};
+
+export const labOrderStatusLabel: Record<LabOrderStatus, string> = {
+  ORDERED: 'Awaiting sample',
+  SAMPLE_COLLECTED: 'In progress',
+  RESULT_READY: 'Awaiting doctor review',
+  REVIEWED: 'Reviewed',
+  CANCELLED: 'Cancelled',
+};
+
+export const visitService = {
+  list: async (params?: { date?: string; active?: string; status?: string; doctorId?: string }) =>
+    (await apiClient.get<{ success: boolean; data: { visits: Visit[] } }>('/visits', { params })).data.data.visits,
+  get: async (id: string) =>
+    (await apiClient.get<{ success: boolean; data: { visit: Visit } }>(`/visits/${id}`)).data.data.visit,
+  checkIn: async (payload: { patientId: string; appointmentId?: string; reason?: string }) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { visit: Visit } }>('/visits', payload)).data,
+  registerPatient: async (payload: PatientRegistrationPayload) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { patient: ExistingPatient; visit: Visit } }>('/visits/patients', payload)).data,
+  searchPatients: async (q: string) =>
+    (await apiClient.get<{ success: boolean; data: { patients: ExistingPatient[] } }>('/visits/patients/search', { params: { q } })).data.data.patients,
+  triage: async (id: string, payload: TriagePayload) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { visit: Visit } }>(`/visits/${id}/triage`, payload)).data,
+  assign: async (id: string, doctorId: string) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { visit: Visit } }>(`/visits/${id}/assign`, { doctorId })).data,
+  start: async (id: string) =>
+    (await apiClient.post<{ success: boolean; message?: string; data: { visit: Visit; consultation: { id: string } } }>(`/visits/${id}/start`)).data,
+  complete: async (id: string, payload: { diagnosis?: string; notes?: string; followUpDate?: string | null }) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { visit: Visit } }>(`/visits/${id}/complete`, payload)).data,
+  cancel: async (id: string, reason?: string) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { visit: Visit } }>(`/visits/${id}/cancel`, { reason })).data,
+};
+
+export const labOrderService = {
+  list: async (params?: { active?: string; status?: string; visitId?: string }) =>
+    (await apiClient.get<{ success: boolean; data: { orders: LabOrder[] } }>('/lab-orders', { params })).data.data.orders,
+  create: async (payload: CreateLabOrderPayload) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { order: LabOrder } }>('/lab-orders', payload)).data,
+  collectSample: async (id: string, sampleType?: string) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { order: LabOrder } }>(`/lab-orders/${id}/sample`, { sampleType })).data,
+  enterResult: async (resultId: string, payload: { results: string; notes?: string; file?: File | null }) => {
+    const form = new FormData();
+    form.append('results', payload.results);
+    if (payload.notes) form.append('notes', payload.notes);
+    if (payload.file) form.append('file', payload.file);
+    return (await apiClient.patch<{ success: boolean; message: string; data: { order: LabOrder } }>(`/lab-orders/results/${resultId}`, form)).data;
+  },
+  review: async (id: string) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { order: LabOrder } }>(`/lab-orders/${id}/review`)).data,
+  cancel: async (id: string, reason?: string) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { order: LabOrder } }>(`/lab-orders/${id}/cancel`, { reason })).data,
+  fetchResultFile: async (resultId: string) =>
+    (await apiClient.get<Blob>(`/lab-orders/results/${resultId}/file`, { responseType: 'blob' })).data,
 };
 
 // ── Formatting helpers ──────────────────────────────────────────────────────

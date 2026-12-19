@@ -20,7 +20,10 @@ import {
   fullName,
   PatientOverview,
   UserBrief,
+  Visit,
+  visitService,
 } from '../../services/emrService';
+import { LabOrderPanel, labHasOutstanding } from './LabOrderPanel';
 
 type ConsultStep = 'select' | 'active' | 'complete';
 
@@ -46,6 +49,10 @@ export const ConsultationPage: React.FC = () => {
   const [selectedPatient, setSelectedPatient] = useState<UserBrief | null>(null);
   const [consultationId, setConsultationId] = useState<string | null>(null);
   const [startingId, setStartingId] = useState<string | null>(null);
+  const [visit, setVisit] = useState<Visit | null>(null);
+  const [resuming, setResuming] = useState(false);
+  const [labBusy, setLabBusy] = useState(false);
+  const [resumeError, setResumeError] = useState('');
 
   const [notes, setNotes] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
@@ -72,7 +79,9 @@ export const ConsultationPage: React.FC = () => {
   latest.current = { chiefComplaint, notes, diagnosis, prescription, consultationId };
 
   const preselectHandled = useRef(false);
-  const preselectId = (location.state as { patientId?: string } | null)?.patientId;
+  const routeState = location.state as { patientId?: string; visitId?: string; consultationId?: string } | null;
+  const preselectId = routeState?.patientId;
+  const routeVisitId = routeState?.visitId || null;
 
   const resetForm = () => {
     setNotes('');
@@ -99,8 +108,43 @@ export const ConsultationPage: React.FC = () => {
     }
   };
 
+  // Resume a front-desk visit handed over from the clinic queue.
+  useEffect(() => {
+    if (!routeVisitId) return;
+    let cancelled = false;
+    setResuming(true);
+    setResumeError('');
+    visitService
+      .get(routeVisitId)
+      .then((v) => {
+        if (cancelled) return;
+        setVisit(v);
+        if (v.patient) {
+          setSelectedPatient({ ...(v.patient as unknown as UserBrief) });
+        }
+        setConsultationId(routeState?.consultationId || v.consultation?.id || null);
+        setChiefComplaint(v.consultation?.chiefComplaint || v.reason || '');
+        setDiagnosis(v.consultation?.diagnosis || '');
+        setNotes(v.consultation?.notes || '');
+        setPrescription('');
+        setLastSaved(null);
+        setStep('active');
+      })
+      .catch((err) => {
+        if (!cancelled) setResumeError(apiMessage(err, 'Could not open this visit.'));
+      })
+      .finally(() => {
+        if (!cancelled) setResuming(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeVisitId]);
+
   // Pre-select a patient passed from the Patients page.
   useEffect(() => {
+    if (routeVisitId) return;
     if (!preselectId || preselectHandled.current || !patients) return;
     const match = patients.find((p) => p.id === preselectId);
     if (match) {
@@ -134,6 +178,23 @@ export const ConsultationPage: React.FC = () => {
     return () => clearInterval(timer);
   }, [step]);
 
+  // Save the draft consultation right before the patient leaves for the lab, so clinical notes are never lost.
+  const flushConsultationDraft = async () => {
+    if (!consultationId) return;
+    const cur = latest.current;
+    if (!cur.chiefComplaint.trim() && !cur.notes.trim() && !cur.diagnosis.trim() && !cur.prescription.trim()) return;
+    try {
+      await consultationService.update(consultationId, {
+        chiefComplaint: cur.chiefComplaint.trim(),
+        diagnosis: cur.diagnosis.trim(),
+        notes: composeNotes(cur.notes, cur.prescription),
+      });
+      setLastSaved(new Date());
+    } catch {
+      // Don't block the lab order if the draft save fails — the auto-save will retry.
+    }
+  };
+
   const handleManualSave = async () => {
     if (!consultationId) return;
     setIsSaving(true);
@@ -156,13 +217,21 @@ export const ConsultationPage: React.FC = () => {
     if (!consultationId || !chiefComplaint.trim()) return;
     setIsCompleting(true);
     try {
-      await consultationService.update(consultationId, {
+      const fields = {
         chiefComplaint: chiefComplaint.trim(),
         diagnosis: diagnosis.trim(),
         notes: composeNotes(notes, prescription),
-        status: 'completed',
-      });
-      success('Consultation completed and saved to the patient record.');
+      };
+      if (visit) {
+        // Visit-bound consultations are signed through the visit endpoint, which enforces lab review.
+        await consultationService.update(consultationId, fields);
+        const res = await visitService.complete(visit.id, { diagnosis: fields.diagnosis, notes: fields.notes });
+        setVisit((prev) => (prev ? { ...res.data.visit, patient: prev.patient } : res.data.visit));
+        success('Visit completed. The consultation is signed and saved to the patient record.');
+      } else {
+        await consultationService.update(consultationId, { ...fields, status: 'completed' });
+        success('Consultation completed and saved to the patient record.');
+      }
       setStep('complete');
     } catch (err) {
       toastError(apiMessage(err, 'Failed to complete consultation.'));
@@ -175,9 +244,23 @@ export const ConsultationPage: React.FC = () => {
     setStep('select');
     setSelectedPatient(null);
     setConsultationId(null);
+    setVisit(null);
     resetForm();
   };
 
+  if (resuming) return <PageLoader label="Opening visit…" />;
+  if (resumeError) {
+    return (
+      <ErrorPanel
+        message={resumeError}
+        onRetry={() => {
+          setResumeError('');
+          setVisit(null);
+          setStep('select');
+        }}
+      />
+    );
+  }
   if (loading) return <PageLoader label="Loading patients…" />;
   if (error) return <ErrorPanel message={error} onRetry={reload} />;
 
@@ -266,6 +349,12 @@ export const ConsultationPage: React.FC = () => {
                           {selectedPatient.patientProfile?.patientId || 'Patient'}
                           {ageOf(selectedPatient.dateOfBirth) != null ? ` · Age ${ageOf(selectedPatient.dateOfBirth)}` : ''}
                         </p>
+                        {visit && (
+                          <p className="text-[11px] text-white/80 mt-0.5 truncate">
+                            In clinic since {new Date(visit.checkedInAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                            {selectedPatient.patientProfile?.hmoProvider ? ` · ${selectedPatient.patientProfile.hmoProvider}` : ''}
+                          </p>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -375,21 +464,38 @@ export const ConsultationPage: React.FC = () => {
                       className={`${inputClass} resize-none`} />
                   </div>
 
-                  <div className="flex gap-3 pt-2">
-                    <button onClick={handleCancel} className="px-5 py-2.5 rounded-xl text-sm font-semibold text-neutral-600 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-all">
-                      Cancel
-                    </button>
-                    <button onClick={handleComplete} disabled={!chiefComplaint.trim() || isCompleting}
-                      className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-purple-500 to-indigo-400 hover:from-purple-600 hover:to-indigo-500 shadow-elevation-2 transition-all hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100">
-                      {isCompleting ? (
-                        <span className="flex items-center justify-center gap-2">
-                          <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
-                          Completing...
-                        </span>
-                      ) : 'Complete Consultation'}
-                    </button>
-                  </div>
+                  {(() => {
+                    const labsPending = labHasOutstanding(visit);
+                    const blocked = labsPending || labBusy || visit?.status === 'IN_LAB' || visit?.status === 'AWAITING_REVIEW';
+                    return (
+                      <>
+                        {blocked && (
+                          <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-xl px-3 py-2">
+                            {labBusy ? 'Finish the lab action above before completing the visit.' : 'Review all lab results above before completing this visit.'}
+                          </p>
+                        )}
+                        <div className="flex gap-3 pt-2">
+                          <button onClick={handleCancel} className="px-5 py-2.5 rounded-xl text-sm font-semibold text-neutral-600 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-all">
+                            Cancel
+                          </button>
+                          <button onClick={handleComplete} disabled={!chiefComplaint.trim() || isCompleting || blocked}
+                            className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-purple-500 to-indigo-400 hover:from-purple-600 hover:to-indigo-500 shadow-elevation-2 transition-all hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100">
+                            {isCompleting ? (
+                              <span className="flex items-center justify-center gap-2">
+                                <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
+                                Completing...
+                              </span>
+                            ) : labsPending ? 'Awaiting lab results' : visit ? 'Complete Visit & Sign Consultation' : 'Complete Consultation'}
+                          </button>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
+
+                {visit && (
+                  <LabOrderPanel visit={visit} onVisitChange={setVisit} onBusyChange={setLabBusy} beforeSend={flushConsultationDraft} />
+                )}
               </div>
             </motion.div>
           )}

@@ -20,6 +20,8 @@ import DashboardRedirect from './pages/DashboardRedirect';
 import { PatientPortal } from './pages/patient/PatientPortal';
 import { DoctorPortal } from './pages/doctor/DoctorPortal';
 import { NursePortal } from './pages/nurse/NursePortal';
+import { FrontDeskPortal } from './pages/frontdesk/FrontDeskPortal';
+import { LabPortal } from './pages/lab/LabPortal';
 import { AdminPortal } from './pages/admin/AdminPortal';
 
 function App() {
@@ -73,6 +75,26 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['NURSE']}>
                   <NursePortal />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Front desk portal */}
+            <Route
+              path="/frontdesk/*"
+              element={
+                <ProtectedRoute allowedRoles={['FRONT_DESK']}>
+                  <FrontDeskPortal />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Laboratory portal */}
+            <Route
+              path="/lab/*"
+              element={
+                <ProtectedRoute allowedRoles={['LAB_TECHNICIAN']}>
+                  <LabPortal />
                 </ProtectedRoute>
               }
             />

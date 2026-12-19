@@ -43,6 +43,8 @@ export const LoginPage: React.FC = () => {
       case 'DOCTOR': navigate('/doctor/dashboard'); break;
       case 'NURSE': navigate('/nurse/dashboard'); break;
       case 'ADMIN': navigate('/admin/dashboard'); break;
+      case 'FRONT_DESK': navigate('/frontdesk/queue'); break;
+      case 'LAB_TECHNICIAN': navigate('/lab/bench'); break;
       default: navigate('/dashboard');
     }
   };

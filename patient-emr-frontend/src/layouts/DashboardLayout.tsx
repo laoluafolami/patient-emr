@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Logo } from '../components/Logo';
-import { messageService, appointmentService, Message } from '../services/emrService';
+import { messageService, appointmentService, visitService, labOrderService, Message } from '../services/emrService';
 
 /* ─────────────────────────────────────────────────────────────
    NAV ITEM TYPES
@@ -21,7 +21,7 @@ export interface NavItem {
 interface DashboardLayoutProps {
   children: React.ReactNode;
   navItems: NavItem[];
-  role: 'PATIENT' | 'DOCTOR' | 'NURSE' | 'ADMIN';
+  role: 'PATIENT' | 'DOCTOR' | 'NURSE' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN';
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -67,6 +67,26 @@ const roleConfig = {
     accentBorder: 'border-orange-200 dark:border-orange-800/60',
     emoji: '⚙️',
     activeClass: 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 border-r-2 border-orange-500',
+  },
+  FRONT_DESK: {
+    label: 'Front Desk',
+    gradient: 'from-sky-500 to-cyan-400',
+    accent: 'bg-sky-500',
+    accentLight: 'bg-sky-50 dark:bg-sky-950/40',
+    accentText: 'text-sky-600 dark:text-sky-400',
+    accentBorder: 'border-sky-200 dark:border-sky-800/60',
+    emoji: '🛎️',
+    activeClass: 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-r-2 border-sky-500',
+  },
+  LAB_TECHNICIAN: {
+    label: 'Laboratory Bench',
+    gradient: 'from-fuchsia-500 to-rose-400',
+    accent: 'bg-fuchsia-500',
+    accentLight: 'bg-fuchsia-50 dark:bg-fuchsia-950/40',
+    accentText: 'text-fuchsia-600 dark:text-fuchsia-400',
+    accentBorder: 'border-fuchsia-200 dark:border-fuchsia-800/60',
+    emoji: '🧪',
+    activeClass: 'bg-fuchsia-50 dark:bg-fuchsia-950/40 text-fuchsia-700 dark:text-fuchsia-300 border-r-2 border-fuchsia-500',
   },
 };
 
@@ -590,10 +610,18 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
     let cancelled = false;
     const loadBadges = async () => {
       const next: Partial<Record<string, number>> = {};
-      const [messagesResult, apptsResult] = await Promise.allSettled([
+      const [messagesResult, apptsResult, visitsResult, ordersResult] = await Promise.allSettled([
         messageService.list(),
         appointmentService.list(),
+        role === 'FRONT_DESK' ? visitService.list({ active: 'true' }) : Promise.resolve([]),
+        role === 'LAB_TECHNICIAN' ? labOrderService.list({ active: 'true' }) : Promise.resolve([]),
       ]);
+      if (visitsResult.status === 'fulfilled' && role === 'FRONT_DESK') {
+        next.queue = visitsResult.value.filter((v) => ['WAITING', 'TRIAGED'].includes(v.status)).length;
+      }
+      if (ordersResult.status === 'fulfilled' && role === 'LAB_TECHNICIAN') {
+        next.bench = ordersResult.value.filter((o) => ['ORDERED', 'SAMPLE_COLLECTED'].includes(o.status)).length;
+      }
       if (messagesResult.status === 'fulfilled') {
         next.messages = messagesResult.value.unreadCount || 0;
       }

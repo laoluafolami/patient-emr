@@ -16,7 +16,7 @@ export interface LoginResponse {
       email: string;
       firstName: string;
       lastName: string;
-      role: 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN';
+      role: 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN';
       status: string;
       phone?: string;
       dateOfBirth?: string;
@@ -29,7 +29,7 @@ export interface User {
   email: string;
   firstName: string;
   lastName: string;
-  role: 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN';
+  role: 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN';
   status: string;
   phone?: string;
   dateOfBirth?: string;

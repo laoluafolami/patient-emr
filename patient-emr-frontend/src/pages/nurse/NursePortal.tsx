@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { DashboardLayout, NavItem } from '../../layouts/DashboardLayout';
 import { NurseDashboard } from './NurseDashboard';
 import { VitalsPage } from './VitalsPage';
+import { TriagePage } from './TriagePage';
 import { PatientRecordsPage } from './PatientRecordsPage';
 import { NursePatientsPage } from './PatientsPage';
 import { NurseHistoryPage } from './HistoryPage';
@@ -16,6 +17,13 @@ const navItems: NavItem[] = [
     path: '/nurse/dashboard',
     section: 'Overview',
     icon: <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" /></svg>,
+  },
+  {
+    id: 'triage',
+    label: 'Triage Queue',
+    path: '/nurse/triage',
+    section: 'Patient Care',
+    icon: <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" /></svg>,
   },
   {
     id: 'vitals',
@@ -51,6 +59,7 @@ export const NursePortal: React.FC = () => (
   <DashboardLayout navItems={navItems} role="NURSE">
     <Routes>
       <Route path="dashboard" element={<NurseDashboard />} />
+      <Route path="triage" element={<TriagePage />} />
       <Route path="vitals" element={<VitalsPage />} />
       <Route path="patient-records" element={<PatientRecordsPage />} />
       <Route path="patients" element={<NursePatientsPage />} />
