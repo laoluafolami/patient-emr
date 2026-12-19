@@ -19,20 +19,20 @@ const roles = [
     ],
   },
   {
-    role: 'Doctor',
-    emoji: '👨‍⚕️',
-    gradient: 'from-purple-500 to-indigo-400',
-    lightBg: 'bg-purple-50 dark:bg-purple-950/30',
-    border: 'border-purple-200 dark:border-purple-800/50',
-    iconBg: 'bg-purple-100 dark:bg-purple-900/40',
-    iconColor: 'text-purple-600 dark:text-purple-400',
-    description: 'A clinical workspace built for efficiency — everything you need, exactly when you need it.',
+    role: 'Front Desk',
+    emoji: '🛎️',
+    gradient: 'from-sky-500 to-blue-400',
+    lightBg: 'bg-sky-50 dark:bg-sky-950/30',
+    border: 'border-sky-200 dark:border-sky-800/50',
+    iconBg: 'bg-sky-100 dark:bg-sky-900/40',
+    iconColor: 'text-sky-600 dark:text-sky-400',
+    description: 'A calm, fast reception desk — register patients, accept HMO cover, and keep the clinic queue moving.',
     features: [
-      { icon: '📋', title: 'Patient History', desc: 'Complete medical history at your fingertips' },
-      { icon: '🩺', title: 'Consultations', desc: 'Conduct and document consultations with auto-save' },
-      { icon: '📝', title: 'Clinical Reports', desc: 'Write and store detailed patient reports' },
-      { icon: '🔬', title: 'Lab Management', desc: 'Upload and review lab results with patient notifications' },
-      { icon: '💊', title: 'Prescriptions', desc: 'Issue and manage medication prescriptions digitally' },
+      { icon: '📝', title: 'Register & Check In', desc: 'Walk-ins and booked appointments in one simple flow' },
+      { icon: '🛡️', title: 'HMO & Insurance', desc: 'Capture provider, plan, and member ID at registration' },
+      { icon: '🔍', title: 'Patient Lookup', desc: 'Find returning patients instantly by name or phone' },
+      { icon: '🩺', title: 'Assign the Doctor', desc: 'Direct each triaged patient to the right physician' },
+      { icon: '📋', title: 'Live Visit Queue', desc: 'See every patient’s stage in the journey at a glance' },
     ],
   },
   {
@@ -45,11 +45,45 @@ const roles = [
     iconColor: 'text-emerald-600 dark:text-emerald-400',
     description: 'Streamlined tools to support clinical workflows and keep patient data accurate.',
     features: [
-      { icon: '❤️', title: 'Vital Signs', desc: 'Record temperature, BP, heart rate, and more' },
-      { icon: '📝', title: 'Patient Records', desc: 'Enter and update patient information efficiently' },
-      { icon: '⚡', title: 'Quick Entry', desc: 'Fast-access forms designed for clinical speed' },
-      { icon: '🔗', title: 'Doctor Handoff', desc: 'Seamlessly pass records to assigned physicians' },
+      { icon: '❤️', title: 'Vital Signs', desc: 'Record temperature, BP, heart rate, SpO₂, weight and more' },
+      { icon: '🩺', title: 'Triage Queue', desc: 'Patients checked in by reception wait here for vitals' },
+      { icon: '📝', title: 'Visit-Linked Records', desc: 'Every reading is tied to the patient’s active visit' },
+      { icon: '🔗', title: 'Doctor Handoff', desc: 'Triaged patients go straight to the assigned physician' },
       { icon: '📊', title: 'Entry History', desc: 'Review all recent entries with timestamps' },
+    ],
+  },
+  {
+    role: 'Doctor',
+    emoji: '👨‍⚕️',
+    gradient: 'from-purple-500 to-indigo-400',
+    lightBg: 'bg-purple-50 dark:bg-purple-950/30',
+    border: 'border-purple-200 dark:border-purple-800/50',
+    iconBg: 'bg-purple-100 dark:bg-purple-900/40',
+    iconColor: 'text-purple-600 dark:text-purple-400',
+    description: 'A clinical workspace built for efficiency — everything you need, exactly when you need it.',
+    features: [
+      { icon: '📋', title: 'Clinic Queue', desc: 'Patients assigned to you by the front desk, live' },
+      { icon: '🩺', title: 'Consultations', desc: 'Document visits with notes that auto-save as you type' },
+      { icon: '🧪', title: 'Lab Orders', desc: 'Order tests with sample type and send the patient to the lab' },
+      { icon: '🔬', title: 'Review Results', desc: 'Completed results return to you — review them with the patient' },
+      { icon: '💊', title: 'Prescriptions & Sign-off', desc: 'Issue prescriptions and complete the visit in one tap' },
+    ],
+  },
+  {
+    role: 'Lab Technician',
+    emoji: '🧪',
+    gradient: 'from-fuchsia-500 to-pink-400',
+    lightBg: 'bg-fuchsia-50 dark:bg-fuchsia-950/30',
+    border: 'border-fuchsia-200 dark:border-fuchsia-800/50',
+    iconBg: 'bg-fuchsia-100 dark:bg-fuchsia-900/40',
+    iconColor: 'text-fuchsia-600 dark:text-fuchsia-400',
+    description: 'A dedicated bench for the laboratory team — from sample collection to results delivered straight to the ordering doctor.',
+    features: [
+      { icon: '🧫', title: 'Sample Collection', desc: 'Receive the patient, record the sample type, mark it collected' },
+      { icon: '📋', title: 'Lab Bench Board', desc: 'Orders, samples in testing, and results ready in one view' },
+      { icon: '📝', title: 'Result Entry', desc: 'Structured values and lab comments for each ordered test' },
+      { icon: '📎', title: 'Report Attachments', desc: 'Upload scanned or digital reports as PDF or image' },
+      { icon: '🔔', title: 'Doctor Hand-off', desc: 'Finished orders go straight back to the ordering doctor' },
     ],
   },
   {
@@ -101,15 +135,15 @@ export const FeaturesSection: React.FC = () => {
           </div>
           <h2 className="text-4xl lg:text-5xl font-bold font-headline text-neutral-900 dark:text-white mb-4">
             One Platform,{' '}
-            <span className="gradient-text">Four Experiences</span>
+            <span className="gradient-text">Six Experiences</span>
           </h2>
           <p className="text-lg text-neutral-600 dark:text-neutral-400 max-w-2xl mx-auto">
-            Each role gets a tailored interface with exactly the tools they need — nothing more, nothing less.
+            Front desk, nursing station, doctors, laboratory, patients and administrators — each role gets a tailored interface with exactly the tools they need.
           </p>
         </div>
 
         {/* Role selector tabs */}
-        <div className={`flex flex-wrap justify-center gap-3 mb-12 transition-all duration-700 delay-200 ${visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'}`}>
+        <div id="roles" className={`flex flex-wrap justify-center gap-3 mb-12 scroll-mt-28 transition-all duration-700 delay-200 ${visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'}`}>
           {roles.map((r, i) => (
             <button
               key={r.role}
@@ -203,7 +237,7 @@ export const FeaturesSection: React.FC = () => {
                       <div className="h-1 bg-neutral-200 dark:bg-neutral-700 rounded-full mt-1.5 overflow-hidden">
                         <div
                           className={`h-full bg-gradient-to-r ${role.gradient} rounded-full transition-all duration-1000`}
-                          style={{ width: `${85 - i * 10}%` }}
+                          style={{ width: `${90 - i * 8}%` }}
                         />
                       </div>
                     </div>

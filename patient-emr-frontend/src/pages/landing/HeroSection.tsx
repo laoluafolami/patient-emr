@@ -20,19 +20,19 @@ const dashboards = [
     ],
   },
   {
-    role: 'Doctor',
-    color: 'from-purple-500 to-indigo-400',
-    icon: '👨‍⚕️',
-    badge: 'bg-purple-100 text-purple-700',
+    role: 'Front Desk',
+    color: 'from-sky-500 to-blue-400',
+    icon: '🛎️',
+    badge: 'bg-sky-100 text-sky-700',
     stats: [
-      { label: "Today's Patients", value: '12 scheduled', icon: '👥' },
-      { label: 'Pending Reports', value: '4 to review', icon: '📋' },
-      { label: 'Lab Results', value: '7 uploaded', icon: '🔬' },
+      { label: 'Checked In Today', value: '26 patients', icon: '✅' },
+      { label: 'Awaiting Doctor', value: '5 triaged', icon: '📋' },
+      { label: 'HMO Verified', value: '11 patients', icon: '🛡️' },
     ],
     vitals: [
-      { name: 'Consultations', val: '8', unit: 'done', ok: true },
-      { name: 'Prescriptions', val: '14', unit: 'issued', ok: true },
-      { name: 'Reports', val: '6', unit: 'written', ok: true },
+      { name: 'Walk-ins', val: '9', unit: 'today', ok: true },
+      { name: 'Appointments', val: '17', unit: 'checked in', ok: true },
+      { name: 'HMO Claims', val: '11', unit: 'captured', ok: true },
     ],
   },
   {
@@ -41,14 +41,46 @@ const dashboards = [
     icon: '👩‍⚕️',
     badge: 'bg-emerald-100 text-emerald-700',
     stats: [
+      { label: 'Triage Queue', value: '3 waiting', icon: '🩺' },
       { label: 'Vitals Recorded', value: '18 patients', icon: '📊' },
-      { label: 'Records Entered', value: '9 today', icon: '📝' },
-      { label: 'Pending Tasks', value: '3 remaining', icon: '✅' },
+      { label: 'Sent to Doctor', value: '15 today', icon: '✅' },
     ],
     vitals: [
       { name: 'Temp Checks', val: '18', unit: 'done', ok: true },
       { name: 'BP Readings', val: '18', unit: 'done', ok: true },
       { name: 'Alerts', val: '0', unit: 'critical', ok: true },
+    ],
+  },
+  {
+    role: 'Doctor',
+    color: 'from-purple-500 to-indigo-400',
+    icon: '👨‍⚕️',
+    badge: 'bg-purple-100 text-purple-700',
+    stats: [
+      { label: 'Clinic Queue', value: '12 patients', icon: '👥' },
+      { label: 'Results Ready', value: '4 to review', icon: '🔬' },
+      { label: 'Lab Orders Sent', value: '7 today', icon: '🧪' },
+    ],
+    vitals: [
+      { name: 'Consultations', val: '8', unit: 'done', ok: true },
+      { name: 'Prescriptions', val: '14', unit: 'issued', ok: true },
+      { name: 'Visits Completed', val: '6', unit: 'signed', ok: true },
+    ],
+  },
+  {
+    role: 'Lab',
+    color: 'from-fuchsia-500 to-pink-400',
+    icon: '🧪',
+    badge: 'bg-fuchsia-100 text-fuchsia-700',
+    stats: [
+      { label: 'Orders Received', value: '9 today', icon: '📥' },
+      { label: 'Samples Collected', value: '6 patients', icon: '🧫' },
+      { label: 'Results Ready', value: '4 sent', icon: '📤' },
+    ],
+    vitals: [
+      { name: 'Awaiting Sample', val: '3', unit: 'orders', ok: false },
+      { name: 'In Testing', val: '2', unit: 'orders', ok: true },
+      { name: 'Reports Attached', val: '4', unit: 'files', ok: true },
     ],
   },
   {
@@ -63,8 +95,8 @@ const dashboards = [
     ],
     vitals: [
       { name: 'Doctors', val: '12', unit: 'active', ok: true },
-      { name: 'Nurses', val: '18', unit: 'active', ok: true },
-      { name: 'Patients', val: '247', unit: 'total', ok: true },
+      { name: 'Nurses & Lab', val: '18', unit: 'active', ok: true },
+      { name: 'Front Desk', val: '4', unit: 'online', ok: true },
     ],
   },
 ];
@@ -191,7 +223,7 @@ export const HeroSection: React.FC = () => {
 
             {/* Subheadline */}
             <p className="text-lg text-neutral-600 dark:text-neutral-400 leading-relaxed mb-8 max-w-lg">
-              One platform. Four roles. Seamless care delivery. MediCore EMR connects patients, nurses, doctors, and administrators in a beautifully unified experience.
+              One platform. Six roles. One connected patient journey. MediCore EMR brings front desk, nursing station, doctors, laboratory, patients and administrators together in a beautifully unified experience — from HMO check-in to reviewed lab results.
             </p>
 
             {/* CTA buttons */}
@@ -238,12 +270,12 @@ export const HeroSection: React.FC = () => {
           {/* ── Right: Dashboard mockup ─────────────────────── */}
           <div className={`transition-all duration-1000 delay-300 ${isVisible ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-10'}`}>
             {/* Role tabs */}
-            <div className="flex gap-2 mb-4 justify-center lg:justify-start">
+            <div className="flex flex-wrap gap-1.5 mb-8 justify-center lg:justify-start">
               {dashboards.map((d, i) => (
                 <button
                   key={d.role}
                   onClick={() => setActiveTab(i)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-300 ${
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] xl:text-xs font-semibold transition-all duration-300 ${
                     activeTab === i
                       ? 'bg-gradient-to-r from-primary-500 to-secondary-500 text-white shadow-elevation-2 scale-105'
                       : 'bg-white/70 dark:bg-neutral-800/70 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700'
@@ -268,7 +300,7 @@ export const HeroSection: React.FC = () => {
               </div>
 
               {/* Floating accent cards */}
-              <div className="absolute -top-4 -right-4 clay rounded-2xl p-3 shadow-elevation-3 animate-float-delay hidden lg:block">
+              <div className="absolute top-12 -right-4 clay rounded-2xl p-3 shadow-elevation-3 animate-float-delay hidden lg:block">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-xl bg-secondary-100 dark:bg-secondary-900/40 flex items-center justify-center">
                     <svg className="w-4 h-4 text-secondary-600 dark:text-secondary-400" fill="currentColor" viewBox="0 0 20 20">
@@ -284,14 +316,24 @@ export const HeroSection: React.FC = () => {
 
               <div className="absolute -bottom-4 -left-4 clay rounded-2xl p-3 shadow-elevation-3 animate-float hidden lg:block" style={{ animationDelay: '3s' }}>
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center">
-                    <svg className="w-4 h-4 text-primary-600 dark:text-primary-400 animate-heartbeat" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M3.172 5.172a4 4 0 015.656 0L10 6.343l1.172-1.171a4 4 0 115.656 5.656L10 17.657l-6.828-6.829a4 4 0 010-5.656z" clipRule="evenodd" />
-                    </svg>
+                  <div className="w-8 h-8 rounded-xl bg-sky-100 dark:bg-sky-900/40 flex items-center justify-center text-base">
+                    🛡️
                   </div>
                   <div>
-                    <p className="text-xs font-bold text-neutral-800 dark:text-neutral-100">247 Patients</p>
-                    <p className="text-[10px] text-primary-600 dark:text-primary-400">Under active care</p>
+                    <p className="text-xs font-bold text-neutral-800 dark:text-neutral-100">Hygeia HMO · Gold</p>
+                    <p className="text-[10px] text-sky-600 dark:text-sky-400">Verified at front desk</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="absolute -bottom-4 -right-4 clay rounded-2xl p-3 shadow-elevation-3 animate-float-delay hidden lg:block">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-fuchsia-100 dark:bg-fuchsia-900/40 flex items-center justify-center text-base">
+                    🧪
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-neutral-800 dark:text-neutral-100">Lab · Result ready</p>
+                    <p className="text-[10px] text-fuchsia-600 dark:text-fuchsia-400">Back with the doctor</p>
                   </div>
                 </div>
               </div>

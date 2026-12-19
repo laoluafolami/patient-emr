@@ -9,6 +9,7 @@ export const LandingFooter: React.FC = () => {
     {
       title: 'Product',
       links: [
+        { label: 'Patient Journey', href: '#journey' },
         { label: 'Features', href: '#features' },
         { label: 'How It Works', href: '#how-it-works' },
         { label: 'Security', href: '#security' },
@@ -19,8 +20,10 @@ export const LandingFooter: React.FC = () => {
       title: 'Portals',
       links: [
         { label: 'Patient Portal', href: '/login' },
-        { label: 'Doctor Portal', href: '/login' },
+        { label: 'Front Desk Portal', href: '/login' },
         { label: 'Nurse Portal', href: '/login' },
+        { label: 'Doctor Portal', href: '/login' },
+        { label: 'Lab Portal', href: '/login' },
         { label: 'Admin Portal', href: '/login' },
       ],
     },
@@ -62,7 +65,7 @@ export const LandingFooter: React.FC = () => {
               </span>
             </Link>
             <p className="text-sm leading-relaxed mb-6">
-              Modern healthcare management for patients, nurses, doctors, and administrators — unified in one beautiful platform.
+              Modern healthcare management for patients, front desk, nurses, doctors, laboratory and administrators — unified in one beautiful platform.
             </p>
             {/* Theme toggle */}
             <button

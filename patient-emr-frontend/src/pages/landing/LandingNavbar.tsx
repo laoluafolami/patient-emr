@@ -15,10 +15,11 @@ export const LandingNavbar: React.FC = () => {
   }, []);
 
   const navLinks = [
+    { label: 'Patient Journey', href: '#journey' },
     { label: 'Features', href: '#features' },
     { label: 'How It Works', href: '#how-it-works' },
-    { label: 'Security', href: '#security' },
     { label: 'Roles', href: '#roles' },
+    { label: 'Security', href: '#security' },
   ];
 
   return (

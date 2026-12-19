@@ -2,6 +2,7 @@ import React from 'react';
 import { LandingNavbar } from './LandingNavbar';
 import { HeroSection } from './HeroSection';
 import { StatsSection } from './StatsSection';
+import { PatientJourneySection } from './PatientJourneySection';
 import { FeaturesSection } from './FeaturesSection';
 import { HowItWorksSection } from './HowItWorksSection';
 import { SecuritySection } from './SecuritySection';
@@ -14,6 +15,7 @@ export const LandingPage: React.FC = () => {
       <LandingNavbar />
       <HeroSection />
       <StatsSection />
+      <PatientJourneySection />
       <FeaturesSection />
       <HowItWorksSection />
       <SecuritySection />
