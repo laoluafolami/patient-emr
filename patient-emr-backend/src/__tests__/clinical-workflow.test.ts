@@ -465,4 +465,41 @@ describe('Front desk check-in, triage, consultation and lab workflow', () => {
 
     await api().post(`/api/visits/${freshVisitId}/cancel`).set(auth(tokens.frontdesk)).send({ reason: 'Wrap up' });
   });
+  it('binds a consultation to the doctor\'s active visit and refuses one without a visit', async () => {
+    const patient = await prisma.user.findUniqueOrThrow({ where: { email: 'patient.doe@example.com' } });
+
+    // Clear any visit this patient currently has with Dr. Smith so the refusal path is deterministic.
+    await prisma.visit.updateMany({
+      where: { patientId: patient.id, doctorId, status: { in: ['ASSIGNED', 'IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW'] } },
+      data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: 'Consult binding test reset' },
+    });
+
+    // Without an active visit the doctor cannot create a free-floating consultation.
+    const orphan = await api().post('/api/consultations').set(auth(tokens.doctor)).send({ patientId: patient.id, chiefComplaint: 'Should not stick' });
+    expect(orphan.status).toBe(409);
+    const orphans = await prisma.consultation.findMany({ where: { patientProfile: { userId: patient.id }, visitId: null, chiefComplaint: 'Should not stick' } });
+    expect(orphans).toHaveLength(0);
+
+    // A visit checked in, triaged and assigned to the doctor becomes the home of the consultation.
+    const walkin = await api().post('/api/visits').set(auth(tokens.frontdesk)).send({ patientId: patient.id, reason: 'Consult binding test' });
+    expect(walkin.status).toBe(201);
+    const freshVisitId = walkin.body.data.visit.id;
+    const triage = await api().post(`/api/visits/${freshVisitId}/triage`).set(auth(tokens.nurse)).send({ temperature: 36.8 });
+    expect(triage.status).toBe(201);
+    const assign = await api().post(`/api/visits/${freshVisitId}/assign`).set(auth(tokens.frontdesk)).send({ doctorId });
+    expect(assign.status).toBe(200);
+
+    const created = await api().post('/api/consultations').set(auth(tokens.doctor)).send({ patientId: patient.id, chiefComplaint: 'Consult binding test' });
+    expect(created.status).toBe(201);
+    expect(created.body.data.consultation.visitId).toBe(freshVisitId);
+
+    // A second attempt reuses the same consultation instead of duplicating it.
+    const duplicate = await api().post('/api/consultations').set(auth(tokens.doctor)).send({ patientId: patient.id, chiefComplaint: 'Again' });
+    expect(duplicate.status).toBe(200);
+    expect(duplicate.body.data.consultation.id).toBe(created.body.data.consultation.id);
+
+    await prisma.consultation.delete({ where: { id: created.body.data.consultation.id } });
+    await api().post(`/api/visits/${freshVisitId}/cancel`).set(auth(tokens.frontdesk)).send({ reason: 'Wrap up' });
+  });
+
 });

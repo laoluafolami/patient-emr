@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ToastContainer, useToast } from '../../components/Toast';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import {
   AnimatePresence,
+  AnimatedNumber,
   ErrorPanel,
+  Flyout,
   MotionCard,
   PageLoader,
   PageTransition,
@@ -13,7 +15,9 @@ import {
   staggerContainer,
 } from '../../components/motion';
 import { useApi } from '../../hooks/useApi';
+import { useLiveData } from '../../hooks/useLiveData';
 import {
+  Consultation,
   consultationService,
   patientService,
   apiMessage,
@@ -22,13 +26,21 @@ import {
   UserBrief,
   Visit,
   visitService,
+  visitStatusLabel,
 } from '../../services/emrService';
+import { PatientAvatar, StatusPill, ageFrom, whenTime } from '../clinical/ui';
 import { LabOrderPanel, labHasOutstanding } from './LabOrderPanel';
 
 type ConsultStep = 'select' | 'active' | 'complete';
 
-const ageOf = (dob?: string | null) =>
-  dob ? Math.max(0, Math.floor((Date.now() - new Date(dob).getTime()) / 31557600000)) : null;
+const ACTIVE_VISIT_STATUSES: Visit['status'][] = ['ASSIGNED', 'IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW'];
+
+const formatDay = (value?: string | null) => {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+};
 
 const initials = (name: string) =>
   name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase() || '?';
@@ -43,6 +55,7 @@ const inputClass =
 
 export const ConsultationPage: React.FC = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const { toasts, success, error: toastError, removeToast } = useToast();
 
   const [step, setStep] = useState<ConsultStep>('select');
@@ -53,6 +66,8 @@ export const ConsultationPage: React.FC = () => {
   const [resuming, setResuming] = useState(false);
   const [labBusy, setLabBusy] = useState(false);
   const [resumeError, setResumeError] = useState('');
+  const [record, setRecord] = useState<Consultation | null>(null);
+  const [patientQuery, setPatientQuery] = useState('');
 
   const [notes, setNotes] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
@@ -63,6 +78,44 @@ export const ConsultationPage: React.FC = () => {
   const [isCompleting, setIsCompleting] = useState(false);
 
   const { data: patients, loading, error, reload } = useApi<UserBrief[]>(() => patientService.list({ limit: 100 }), []);
+  const { data: visits, refresh: refreshVisits } = useLiveData<Visit[]>(() => visitService.list(), [], 15000);
+  const {
+    data: history,
+    loading: historyLoading,
+    error: historyError,
+    reload: reloadHistory,
+  } = useApi<Consultation[]>(() => consultationService.list(), []);
+
+  const clinicVisits = useMemo(
+    () => (visits || []).filter((v) => ACTIVE_VISIT_STATUSES.includes(v.status)),
+    [visits]
+  );
+  const records = useMemo(() => {
+    const list = history || [];
+    return [...list].sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'completed' ? -1 : 1;
+      return new Date(b.completedAt || b.startedAt || 0).getTime() - new Date(a.completedAt || a.startedAt || 0).getTime();
+    });
+  }, [history]);
+  const signedCount = records.filter((c) => c.status === 'completed').length;
+  const filteredClinicVisits = useMemo(
+    () =>
+      clinicVisits.filter((v) => {
+        const p = v.patient;
+        if (!p) return false;
+        const q = patientQuery.trim().toLowerCase();
+        if (!q) return true;
+        return `${p.firstName} ${p.lastName}`.toLowerCase().includes(q) || (p.patientProfile?.patientId || '').toLowerCase().includes(q);
+      }),
+    [clinicVisits, patientQuery]
+  );
+  const patientMatches = useMemo(() => {
+    const q = patientQuery.trim().toLowerCase();
+    if (!q) return [];
+    return (patients || [])
+      .filter((p) => `${p.firstName} ${p.lastName}`.toLowerCase().includes(q) || (p.patientProfile?.patientId || '').toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [patients, patientQuery]);
 
   const selectedPatientId = selectedPatient?.id || null;
   const {
@@ -91,16 +144,52 @@ export const ConsultationPage: React.FC = () => {
     setLastSaved(null);
   };
 
+  // Opens a visit that has already been triaged and assigned to this doctor.
+  const openVisit = async (v: Visit) => {
+    if (startingId) return;
+    setStartingId(v.id);
+    try {
+      if (v.status === 'ASSIGNED') {
+        const res = await visitService.start(v.id);
+        navigate('/doctor/consultations', { state: { visitId: v.id, consultationId: res.data.consultation.id } });
+      } else {
+        navigate('/doctor/consultations', { state: { visitId: v.id, consultationId: v.consultation?.id } });
+      }
+      void refreshVisits(true);
+    } catch (err) {
+      toastError(apiMessage(err, 'Could not start the consultation.'));
+      void refreshVisits(true);
+    } finally {
+      setStartingId(null);
+    }
+  };
+
   const handleStart = async (patient: UserBrief) => {
+    if (startingId) return;
+    const activeVisit = (visits || []).find(
+      (v) => v.patientId === patient.id && ACTIVE_VISIT_STATUSES.includes(v.status)
+    );
+    if (activeVisit) {
+      await openVisit(activeVisit);
+      return;
+    }
     setStartingId(patient.id);
     try {
+      // The server binds the consultation to the patient's active visit and refuses when there is none.
       const res = await consultationService.create({ patientId: patient.id });
-      const created = res?.data?.consultation || res?.consultation;
+      const created = res?.data?.consultation;
       if (!created?.id) throw new Error('The server did not return a consultation.');
+      const fullVisit = created.visit?.id ? await visitService.get(created.visit.id) : null;
+      setVisit(fullVisit);
       setSelectedPatient(patient);
       setConsultationId(created.id);
-      resetForm();
+      setChiefComplaint(created.chiefComplaint || '');
+      setDiagnosis(created.diagnosis || '');
+      setNotes(created.notes || '');
+      setPrescription('');
+      setLastSaved(null);
       setStep('active');
+      void refreshVisits(true);
     } catch (err) {
       toastError(apiMessage(err, 'Failed to start consultation.'));
     } finally {
@@ -233,6 +322,8 @@ export const ConsultationPage: React.FC = () => {
         success('Consultation completed and saved to the patient record.');
       }
       setStep('complete');
+      void reloadHistory();
+      void refreshVisits(true);
     } catch (err) {
       toastError(apiMessage(err, 'Failed to complete consultation.'));
     } finally {
@@ -246,6 +337,12 @@ export const ConsultationPage: React.FC = () => {
     setConsultationId(null);
     setVisit(null);
     resetForm();
+    if (routeState?.visitId || routeState?.patientId) {
+      // Clear the hand-off state so the same visit can be opened again from the list.
+      navigate('/doctor/consultations', { state: null, replace: true });
+    }
+    void reloadHistory();
+    void refreshVisits(true);
   };
 
   if (resuming) return <PageLoader label="Opening visit…" />;
@@ -264,7 +361,6 @@ export const ConsultationPage: React.FC = () => {
   if (loading) return <PageLoader label="Loading patients…" />;
   if (error) return <ErrorPanel message={error} onRetry={reload} />;
 
-  const allPatients = patients || [];
   const vitals = overview?.latestVitals || overview?.vitals?.[0] || null;
   const conditions = Array.from(
     new Set((overview?.consultations || []).map((c) => (c.diagnosis || '').trim()).filter(Boolean))
@@ -282,53 +378,143 @@ export const ConsultationPage: React.FC = () => {
         <AnimatePresence mode="wait">
           {/* Step: Select patient */}
           {step === 'select' && (
-            <motion.div key="select" variants={fadeUp} initial="hidden" animate="show" exit="exit" className="space-y-4">
-              <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-5 shadow-elevation-1">
-                <h2 className="font-bold text-neutral-800 dark:text-neutral-100 mb-4">Select Patient to Consult</h2>
-                {allPatients.length === 0 ? (
-                  <EmptyState icon="👥" title="No patients available" description="Patients will appear here once they are registered." />
+            <motion.div key="select" variants={staggerContainer} initial="hidden" animate="show" exit="exit" className="space-y-5">
+              {/* Counts */}
+              <motion.div variants={fadeUp} className="grid grid-cols-3 gap-3">
+                {[
+                  { label: 'In your clinic', value: clinicVisits.length, tone: 'from-violet-500 to-indigo-500' },
+                  { label: 'Signed records', value: signedCount, tone: 'from-emerald-500 to-teal-500' },
+                  { label: 'All records', value: records.length, tone: 'from-sky-500 to-cyan-500' },
+                ].map((tile) => (
+                  <div key={tile.label} className="relative overflow-hidden rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-100 dark:border-neutral-800 p-4 shadow-elevation-1">
+                    <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${tile.tone}`} />
+                    <p className="text-[11px] uppercase tracking-wide font-semibold text-neutral-400">{tile.label}</p>
+                    <p className="text-2xl font-bold font-headline text-neutral-900 dark:text-white mt-1">
+                      <AnimatedNumber value={tile.value} />
+                    </p>
+                  </div>
+                ))}
+              </motion.div>
+
+              {/* Clinic queue */}
+              <motion.div variants={fadeUp} className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-5 shadow-elevation-1">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h2 className="font-bold text-neutral-800 dark:text-neutral-100 flex items-center gap-2">
+                      <span className="relative flex h-2 w-2">
+                        <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                      </span>
+                      In the clinic now
+                    </h2>
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">Patients triaged and assigned to you by the front desk. Starting one opens their visit record.</p>
+                  </div>
+                  <input
+                    value={patientQuery}
+                    onChange={(e) => setPatientQuery(e.target.value)}
+                    placeholder="Search name or patient ID…"
+                    className={`${inputClass} sm:w-64`}
+                  />
+                </div>
+
+                {clinicVisits.length === 0 ? (
+                  <EmptyState icon="🩺" title="No patients waiting" description="Patients appear here as soon as reception checks them in and assigns them to you." />
+                ) : filteredClinicVisits.length === 0 ? (
+                  <p className="text-sm text-neutral-500 dark:text-neutral-400 py-6 text-center">No one in your clinic matches “{patientQuery}”.</p>
                 ) : (
-                  <motion.div variants={staggerContainer} initial="hidden" animate="show" className="space-y-3">
-                    {allPatients.map((patient) => {
-                      const name = fullName(patient);
-                      const age = ageOf(patient.dateOfBirth);
-                      const isStarting = startingId === patient.id;
+                  <motion.div variants={staggerContainer} initial="hidden" animate="show" className="grid md:grid-cols-2 gap-3">
+                    {filteredClinicVisits.map((v) => {
+                      const p = v.patient;
+                      const isStarting = startingId === v.id;
                       return (
-                        <motion.div key={patient.id} variants={fadeUp}>
-                          <MotionCard
-                            onClick={() => { if (!startingId) void handleStart(patient); }}
-                            className="flex items-center gap-4 p-4 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 hover:bg-purple-50 dark:hover:bg-purple-950/20 transition-all duration-200 cursor-pointer group border border-transparent hover:border-purple-200 dark:hover:border-purple-800/50"
-                          >
-                            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-400 to-indigo-400 flex items-center justify-center text-white font-bold flex-shrink-0 shadow-elevation-1">
-                              {initials(name)}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="font-bold text-neutral-800 dark:text-neutral-100">{name}</p>
-                              <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                                {patient.patientProfile?.patientId || 'Patient'}
-                                {age != null ? ` · Age ${age}` : ''}
-                                {patient.patientProfile?.bloodType ? ` · Blood ${patient.patientProfile.bloodType}` : ''}
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2 text-xs text-neutral-400 flex-shrink-0">
-                              {isStarting ? (
-                                <span className="flex items-center gap-1.5 text-purple-500">
-                                  <svg className="animate-spin w-3.5 h-3.5" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
-                                  Starting...
-                                </span>
-                              ) : (
-                                <svg className="w-4 h-4 text-neutral-300 dark:text-neutral-600 group-hover:text-purple-400 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                                </svg>
-                              )}
-                            </div>
-                          </MotionCard>
-                        </motion.div>
+                        <MotionCard
+                          key={v.id}
+                          onClick={() => void openVisit(v)}
+                          className="flex items-center gap-3 p-4 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 border border-transparent hover:border-violet-200 dark:hover:border-violet-800/60 hover:bg-violet-50/60 dark:hover:bg-violet-950/20 transition-colors cursor-pointer"
+                        >
+                          <PatientAvatar first={p?.firstName} last={p?.lastName} tone="from-violet-500 to-indigo-400" />
+                          <div className="flex-1 min-w-0">
+                            <p className="font-bold text-neutral-800 dark:text-neutral-100 truncate">{fullName(p)}</p>
+                            <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                              {v.reason ? v.reason : 'Walk-in'} · checked in {whenTime(v.checkedInAt)}
+                            </p>
+                          </div>
+                          <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
+                            <StatusPill status={v.status} label={visitStatusLabel[v.status]} pulse={v.status === 'ASSIGNED'} />
+                            <span className="text-[11px] font-semibold text-violet-500">
+                              {isStarting ? 'Opening…' : v.status === 'ASSIGNED' ? 'Start consultation' : v.status === 'IN_LAB' ? 'In lab' : 'Resume'} →
+                            </span>
+                          </div>
+                        </MotionCard>
                       );
                     })}
                   </motion.div>
                 )}
-              </div>
+
+                {patientQuery.trim() && patientMatches.length > 0 && (
+                  <div className="mt-4 pt-4 border-t border-neutral-100 dark:border-neutral-800">
+                    <p className="text-[11px] uppercase tracking-wide font-semibold text-neutral-400 mb-2">Other patients — must be checked in first</p>
+                    <div className="flex flex-wrap gap-2">
+                      {patientMatches.map((p) => (
+                        <button
+                          key={p.id}
+                          onClick={() => { setPatientQuery(''); void handleStart(p); }}
+                          disabled={!!startingId}
+                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-neutral-200 dark:border-neutral-700 text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:border-violet-300 hover:text-violet-600 dark:hover:text-violet-300 transition-colors disabled:opacity-50"
+                        >
+                          {fullName(p)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+
+              {/* Records */}
+              <motion.div variants={fadeUp} className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-5 shadow-elevation-1">
+                <div className="mb-4">
+                  <h2 className="font-bold text-neutral-800 dark:text-neutral-100">Consultation records</h2>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">Every consultation you have documented. Tap a row to read the full record.</p>
+                </div>
+                {historyLoading ? (
+                  <PageLoader label="Loading records…" />
+                ) : historyError ? (
+                  <ErrorPanel message={historyError} onRetry={reloadHistory} />
+                ) : records.length === 0 ? (
+                  <EmptyState icon="📋" title="No consultation records yet" description="Signed consultations will be listed here and in the patient's portal." />
+                ) : (
+                  <motion.div variants={staggerContainer} initial="hidden" animate="show" className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                    {records.map((c) => {
+                      const cp = c.patientProfile?.user;
+                      const signed = c.status === 'completed';
+                      return (
+                        <MotionCard
+                          key={c.id}
+                          onClick={() => setRecord(c)}
+                          className="flex items-center gap-3 py-3.5 px-2 -mx-2 rounded-xl hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                        >
+                          <PatientAvatar first={cp?.firstName} last={cp?.lastName} size="sm" tone={signed ? 'from-emerald-500 to-teal-400' : 'from-violet-500 to-indigo-400'} />
+                          <div className="flex-1 min-w-0">
+                            <p className="font-semibold text-sm text-neutral-800 dark:text-neutral-100 truncate">{fullName(cp)}</p>
+                            <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                              {c.chiefComplaint ? c.chiefComplaint : 'No chief complaint recorded'}
+                              {c.diagnosis ? ` · ${c.diagnosis}` : ''}
+                            </p>
+                          </div>
+                          <div className="hidden sm:block text-right flex-shrink-0">
+                            <p className="text-xs text-neutral-500 dark:text-neutral-400">{formatDay(c.completedAt || c.startedAt)}</p>
+                            <p className="text-[11px] text-neutral-400">{whenTime(c.completedAt || c.startedAt)}</p>
+                          </div>
+                          <StatusPill status={signed ? 'COMPLETED' : 'IN_CONSULTATION'} label={signed ? 'Signed' : 'In progress'} />
+                          <svg className="w-4 h-4 text-neutral-300 dark:text-neutral-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                          </svg>
+                        </MotionCard>
+                      );
+                    })}
+                  </motion.div>
+                )}
+              </motion.div>
             </motion.div>
           )}
 
@@ -347,7 +533,7 @@ export const ConsultationPage: React.FC = () => {
                         <p className="font-bold text-white truncate">{fullName(selectedPatient)}</p>
                         <p className="text-purple-100 text-xs">
                           {selectedPatient.patientProfile?.patientId || 'Patient'}
-                          {ageOf(selectedPatient.dateOfBirth) != null ? ` · Age ${ageOf(selectedPatient.dateOfBirth)}` : ''}
+                          {ageFrom(selectedPatient.dateOfBirth) != null ? ` · Age ${ageFrom(selectedPatient.dateOfBirth)}` : ''}
                         </p>
                         {visit && (
                           <p className="text-[11px] text-white/80 mt-0.5 truncate">
@@ -513,12 +699,112 @@ export const ConsultationPage: React.FC = () => {
               <p className="text-sm text-neutral-400 mb-8">The patient's record has been updated and is available in their portal.</p>
               <div className="flex gap-3">
                 <button onClick={handleCancel} className="px-6 py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-purple-500 to-indigo-400 hover:from-purple-600 hover:to-indigo-500 shadow-elevation-2 transition-all hover:scale-[1.02]">
-                  New Consultation
+                  Back to consultations
                 </button>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
+
+        <Flyout
+          open={!!record}
+          onClose={() => setRecord(null)}
+          title={record ? fullName(record.patientProfile?.user) : 'Consultation record'}
+          subtitle={
+            record
+              ? `${record.patientProfile?.patientId || 'Patient'} · ${formatDay(record.completedAt || record.startedAt)} at ${whenTime(record.completedAt || record.startedAt)}`
+              : undefined
+          }
+          widthClass="max-w-lg"
+        >
+          {record && (
+            <motion.div variants={staggerContainer} initial="hidden" animate="show" className="space-y-5">
+              <motion.div variants={fadeUp} className="flex flex-wrap gap-2 items-center">
+                <StatusPill
+                  status={record.status === 'completed' ? 'COMPLETED' : 'IN_CONSULTATION'}
+                  label={record.status === 'completed' ? 'Signed' : 'In progress'}
+                />
+                {record.visit?.status && (
+                  <StatusPill status={record.visit.status} label={visitStatusLabel[record.visit.status]} />
+                )}
+              </motion.div>
+
+              <motion.div variants={fadeUp} className="rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-500 text-white p-4 shadow-elevation-2">
+                <div className="flex items-center gap-3">
+                  <PatientAvatar
+                    first={record.patientProfile?.user?.firstName}
+                    last={record.patientProfile?.user?.lastName}
+                    tone="from-white/30 to-white/10"
+                  />
+                  <div className="min-w-0">
+                    <p className="font-bold truncate">{fullName(record.patientProfile?.user)}</p>
+                    <p className="text-xs text-white/80 truncate">
+                      {[
+                        record.patientProfile?.patientId,
+                        ageFrom(record.patientProfile?.user?.dateOfBirth) != null
+                          ? `${ageFrom(record.patientProfile?.user?.dateOfBirth)} yrs`
+                          : null,
+                        record.patientProfile?.bloodType ? `Blood ${record.patientProfile.bloodType}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'Patient'}
+                    </p>
+                  </div>
+                </div>
+              </motion.div>
+
+              <motion.div variants={fadeUp} className="grid grid-cols-2 gap-3 text-sm">
+                <div className="rounded-xl bg-neutral-50 dark:bg-neutral-800/60 p-3">
+                  <p className="text-[11px] uppercase tracking-wide font-semibold text-neutral-400">Doctor</p>
+                  <p className="font-semibold text-neutral-800 dark:text-neutral-100 mt-0.5">Dr. {fullName(record.doctorProfile?.user)}</p>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">{record.doctorProfile?.specialization || 'General practice'}</p>
+                </div>
+                <div className="rounded-xl bg-neutral-50 dark:bg-neutral-800/60 p-3">
+                  <p className="text-[11px] uppercase tracking-wide font-semibold text-neutral-400">Timeline</p>
+                  <p className="font-semibold text-neutral-800 dark:text-neutral-100 mt-0.5">Started {whenTime(record.startedAt)}</p>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {record.completedAt ? `Signed ${formatDay(record.completedAt)} · ${whenTime(record.completedAt)}` : 'Not yet signed'}
+                  </p>
+                </div>
+              </motion.div>
+
+              {[
+                { label: 'Chief complaint', value: record.chiefComplaint },
+                { label: 'Diagnosis', value: record.diagnosis },
+                { label: 'Clinical notes', value: record.notes },
+                { label: 'Follow-up', value: record.followUpDate ? formatDay(record.followUpDate) : null },
+              ].map(({ label, value }) => (
+                <motion.div key={label} variants={fadeUp}>
+                  <p className="text-[11px] uppercase tracking-wide font-semibold text-neutral-400 mb-1.5">{label}</p>
+                  <p className="text-sm text-neutral-700 dark:text-neutral-200 whitespace-pre-wrap leading-relaxed">
+                    {value || <span className="text-neutral-400 italic">Not recorded</span>}
+                  </p>
+                </motion.div>
+              ))}
+
+              {record.labOrders && record.labOrders.length > 0 && (
+                <motion.div variants={fadeUp}>
+                  <p className="text-[11px] uppercase tracking-wide font-semibold text-neutral-400 mb-2">
+                    Lab orders ({record.labOrders.length})
+                  </p>
+                  <div className="space-y-2">
+                    {record.labOrders.map((o) => (
+                      <div
+                        key={o.id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-neutral-100 dark:border-neutral-800 px-3 py-2.5"
+                      >
+                        <p className="text-sm text-neutral-700 dark:text-neutral-200 truncate">
+                          {(o.results || []).map((r) => r.testName).join(', ') || 'Lab order'}
+                        </p>
+                        <StatusPill status={o.status} label={o.status.replace(/_/g, ' ').toLowerCase()} />
+                      </div>
+                    ))}
+                  </div>
+                </motion.div>
+              )}
+            </motion.div>
+          )}
+        </Flyout>
 
         <ToastContainer toasts={toasts} onClose={removeToast} />
       </div>

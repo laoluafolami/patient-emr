@@ -85,16 +85,18 @@ export const PatientDashboard: React.FC = () => {
           <p className="text-blue-100 text-sm">Here's your health overview for today.</p>
         </div>
         <motion.div className="relative mt-4 flex flex-wrap gap-3" variants={staggerContainer} initial="hidden" animate="show">
-          {[
+          {([
             { icon: '📅', label: `${todayCount} appointment${todayCount === 1 ? '' : 's'} today` },
             { icon: '💊', label: `${activeRx.length} active prescription${activeRx.length === 1 ? '' : 's'}` },
             { icon: '💬', label: `${data.unreadMessages} unread message${data.unreadMessages === 1 ? '' : 's'}` },
-          ].map((chip) => (
+            { icon: '📋', label: 'Health records', to: '/patient/records' },
+          ] as Array<{ icon: string; label: string; to?: string }>).map((chip) => (
             <motion.div
               key={chip.label}
               variants={{ hidden: { opacity: 0, scale: 0.9 }, show: { opacity: 1, scale: 1 } }}
               whileHover={{ scale: 1.04 }}
-              className="flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-xl px-3 py-2"
+              onClick={chip.to ? () => navigate(chip.to as string) : undefined}
+              className={`flex items-center gap-2 bg-white/20 backdrop-blur-sm rounded-xl px-3 py-2 ${chip.to ? 'cursor-pointer hover:bg-white/30 transition-colors' : ''}`}
             >
               <span className="text-sm">{chip.icon}</span>
               <span className="text-xs font-medium">{chip.label}</span>

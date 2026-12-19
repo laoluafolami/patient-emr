@@ -51,11 +51,13 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       const profile = await prisma.patientProfile.findUnique({ where: { userId: req.user!.userId } });
       if (!profile) throw new ApiError(404, 'Patient profile not found.');
       where.patientProfileId = profile.id;
+      // Patients only see consultations their doctor has signed off.
+      where.status = 'completed';
     } else if (req.user!.role === 'DOCTOR') {
       const doctorProfile = await requireDoctorProfile(req.user!.userId);
       where.doctorProfileId = doctorProfile.id;
     }
-    if (req.query.patientId) {
+    if (req.query.patientId && req.user!.role !== 'PATIENT') {
       const patient = await resolvePatientUser(String(req.query.patientId));
       where.patientProfileId = patient.patientProfile.id;
     }
@@ -136,6 +138,21 @@ router.post('/', doctorOnly, async (req: Request, res: Response, next: NextFunct
         throw new ApiError(409, `This visit is ${visit.status.toLowerCase().replace(/_/g, ' ')} and cannot be seen yet.`);
       }
       visitId = visit.id;
+    } else {
+      // A consultation always belongs to the patient's current clinic visit; bind it automatically
+      // so signing it completes the visit and it shows up in the patient's record.
+      const activeVisit = await prisma.visit.findFirst({
+        where: {
+          patientId: patient.id,
+          doctorId: req.user!.userId,
+          status: { in: ['ASSIGNED', 'IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW'] },
+        },
+        orderBy: { checkedInAt: 'desc' },
+      });
+      if (!activeVisit) {
+        throw new ApiError(409, 'This patient has no active visit with you. Ask the front desk to check them in and assign them to you first.');
+      }
+      visitId = activeVisit.id;
     }
 
     if (visitId) {

@@ -175,6 +175,8 @@ export interface Consultation {
   doctorProfile?: { specialization?: string; user?: UserBrief } | null;
   reports?: Report[];
   appointment?: { id: string; scheduledAt?: string; status?: string } | null;
+  visit?: { id: string; status?: VisitStatus } | null;
+  labOrders?: LabOrder[];
 }
 
 export interface Report {
@@ -411,13 +413,14 @@ export const consultationService = {
   get: async (id: string) => (await apiClient.get<{ success: boolean; data: { consultation: Consultation } }>(`/consultations/${id}`)).data.data.consultation,
   create: async (payload: {
     patientId: string;
+    visitId?: string;
     appointmentId?: string;
     chiefComplaint?: string;
     diagnosis?: string;
     notes?: string;
     followUpDate?: string;
     status?: 'in_progress' | 'completed';
-  }) => (await apiClient.post('/consultations', payload)).data,
+  }) => (await apiClient.post<{ success: boolean; message?: string; data: { consultation: Consultation } }>('/consultations', payload)).data,
   update: async (id: string, payload: Partial<{ chiefComplaint: string; diagnosis: string; notes: string; followUpDate: string | null; status: string }>) =>
     (await apiClient.patch(`/consultations/${id}`, payload)).data,
 };
