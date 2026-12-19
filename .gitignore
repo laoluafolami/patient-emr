@@ -39,3 +39,5 @@ patient-emr-frontend/node_modules/
 coverage/
 .nyc_output/
 .kiro
+# Uploaded lab reports (runtime data)
+patient-emr-backend/uploads/

@@ -25,7 +25,22 @@ const consultationInclude = {
   },
   reports: { orderBy: { createdAt: 'desc' } },
   appointment: { select: { id: true, scheduledAt: true, status: true } },
+  visit: { select: { id: true, status: true } },
+  labOrders: {
+    orderBy: { orderedAt: 'desc' },
+    include: {
+      orderedBy: { select: { id: true, firstName: true, lastName: true } },
+      results: { orderBy: { createdAt: 'asc' } },
+    },
+  },
 } as const;
+
+/** Consultation belonging to a visit should only be editable while in progress (unsigned). */
+const assertEditable = (consultation: { status: string }) => {
+  if (consultation.status === 'completed') {
+    throw new ApiError(409, 'This consultation has been signed and can no longer be edited.');
+  }
+};
 
 // GET /api/consultations — role scoped list
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
@@ -106,16 +121,51 @@ router.post('/', doctorOnly, async (req: Request, res: Response, next: NextFunct
       appointmentId = appointment.id;
     }
 
-    const consultation = await prisma.consultation.create({
-      data: {
-        patientProfileId: patient.patientProfile.id,
-        doctorProfileId: doctorProfile.id,
-        appointmentId,
-        chiefComplaint: req.body.chiefComplaint ? String(req.body.chiefComplaint) : null,
-        notes: req.body.notes ? String(req.body.notes) : null,
-        status: 'in_progress',
-      },
-      include: consultationInclude,
+    let visitId: string | null = null;
+    if (appointmentId) {
+      const visit = await prisma.visit.findUnique({ where: { appointmentId } });
+      if (visit) visitId = visit.id;
+    } else if (req.body.visitId) {
+      const visit = await prisma.visit.findUnique({ where: { id: String(req.body.visitId) } });
+      if (!visit) throw new ApiError(404, 'Visit not found.');
+      if (visit.patientId !== patient.id) throw new ApiError(400, 'Visit does not belong to this patient.');
+      if (visit.doctorId && visit.doctorId !== req.user!.userId) {
+        throw new ApiError(403, 'This visit is assigned to another doctor.');
+      }
+      if (!['TRIAGED', 'ASSIGNED', 'IN_CONSULTATION'].includes(visit.status)) {
+        throw new ApiError(409, `This visit is ${visit.status.toLowerCase().replace(/_/g, ' ')} and cannot be seen yet.`);
+      }
+      visitId = visit.id;
+    }
+
+    if (visitId) {
+      const existing = await prisma.consultation.findUnique({ where: { visitId }, include: consultationInclude });
+      if (existing) {
+        res.json({ success: true, data: { consultation: existing } });
+        return;
+      }
+    }
+
+    const consultation = await prisma.$transaction(async (tx) => {
+      const created = await tx.consultation.create({
+        data: {
+          patientProfileId: patient.patientProfile.id,
+          doctorProfileId: doctorProfile.id,
+          appointmentId,
+          visitId,
+          chiefComplaint: req.body.chiefComplaint ? String(req.body.chiefComplaint) : null,
+          notes: req.body.notes ? String(req.body.notes) : null,
+          status: 'in_progress',
+        },
+        include: consultationInclude,
+      });
+      if (visitId) {
+        await tx.visit.updateMany({
+          where: { id: visitId, status: { in: ['TRIAGED', 'ASSIGNED'] } },
+          data: { status: 'IN_CONSULTATION', doctorId: req.user!.userId, startedAt: new Date() },
+        });
+      }
+      return created;
     });
 
     await logActivity(req.user!.userId, 'CONSULTATION_STARTED', 'consultations', consultation.id, { patientId: patient.id }, req);
@@ -134,6 +184,7 @@ router.patch('/:id', doctorOnly, async (req: Request, res: Response, next: NextF
     if (existing.doctorProfileId !== doctorProfile.id) {
       throw new ApiError(403, 'You can only modify your own consultations.');
     }
+    assertEditable(existing);
 
     const data: any = {};
     for (const field of ['chiefComplaint', 'diagnosis', 'notes'] as const) {
@@ -151,8 +202,16 @@ router.patch('/:id', doctorOnly, async (req: Request, res: Response, next: NextF
 
     const consultation = await prisma.$transaction(async (tx) => {
       const updated = await tx.consultation.update({ where: { id: existing.id }, data, include: consultationInclude });
-      if (data.status === 'completed' && updated.appointmentId) {
-        await tx.appointment.update({ where: { id: updated.appointmentId }, data: { status: 'COMPLETED' } });
+      if (data.status === 'completed') {
+        if (updated.appointmentId) {
+          await tx.appointment.update({ where: { id: updated.appointmentId }, data: { status: 'COMPLETED' } });
+        }
+        if (updated.visitId) {
+          await tx.visit.updateMany({
+            where: { id: updated.visitId, status: { not: 'CANCELLED' } },
+            data: { status: 'COMPLETED', completedAt: new Date() },
+          });
+        }
       }
       return updated;
     });

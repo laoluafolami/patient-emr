@@ -179,6 +179,19 @@ async function main() {
   const doctorChen = await ensureDoctor('dr.chen@emr.health', 'Michael', 'Chen', 'Dermatology', 'Dermatology');
   const nurseChen = await ensureNurse('nurse.chen@emr.health', 'Emily', 'Chen', 'Outpatient');
 
+  const ensureStaff = async (email: string, firstName: string, lastName: string, role: 'FRONT_DESK' | 'LAB_TECHNICIAN', password: string) => {
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      if (existing.role !== role) await prisma.user.update({ where: { id: existing.id }, data: { role } });
+      return existing;
+    }
+    return prisma.user.create({
+      data: { email, password: await bcrypt.hash(password, 12), firstName, lastName, role, status: 'ACTIVE', emailVerified: true },
+    });
+  };
+  await ensureStaff('frontdesk@emr.health', 'Grace', 'Adeyemi', 'FRONT_DESK', 'FrontDesk@EMR2024!');
+  await ensureStaff('labtech@emr.health', 'Tunde', 'Bakare', 'LAB_TECHNICIAN', 'LabTech@EMR2024!');
+
   const doctorSmith = (await prisma.user.findUnique({ where: { email: 'dr.smith@emr.health' }, include: { doctorProfile: true } }))!;
   const nurseJohnson = (await prisma.user.findUnique({ where: { email: 'nurse.johnson@emr.health' }, include: { nurseProfile: true } }))!;
 
@@ -372,6 +385,8 @@ async function main() {
   console.log('  Admin:   admin@emr.health       / Admin@EMR2024!');
   console.log('  Doctor:  dr.smith@emr.health     / Doctor@EMR2024!');
   console.log('  Nurse:   nurse.johnson@emr.health / Nurse@EMR2024!');
+  console.log('  Front Desk: frontdesk@emr.health / FrontDesk@EMR2024!');
+  console.log('  Lab Tech:   labtech@emr.health / LabTech@EMR2024!');
   console.log('  Patient: patient.doe@example.com  / Patient@EMR2024!');
 }
 

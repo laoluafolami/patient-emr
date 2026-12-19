@@ -123,4 +123,21 @@ export const medicalStaff = authorize(UserRole.DOCTOR, UserRole.NURSE);
 /**
  * Middleware: All staff (not patient)
  */
-export const staffOnly = authorize(UserRole.DOCTOR, UserRole.NURSE, UserRole.ADMIN);
+export const staffOnly = authorize(
+  UserRole.DOCTOR,
+  UserRole.NURSE,
+  UserRole.ADMIN,
+  UserRole.FRONT_DESK
+);
+
+/** Middleware: Front desk, admin or nurse — reception, assignment and cancellation */
+export const reception = authorize(UserRole.FRONT_DESK, UserRole.ADMIN, UserRole.NURSE);
+
+/** Middleware: Nursing station (vitals/triage) */
+export const triageStaff = authorize(UserRole.NURSE, UserRole.ADMIN);
+
+/** Middleware: Laboratory bench work */
+export const labTech = authorize(UserRole.LAB_TECHNICIAN);
+
+/** Middleware: Lab technician or admin */
+export const labStaff = authorize(UserRole.LAB_TECHNICIAN, UserRole.ADMIN);

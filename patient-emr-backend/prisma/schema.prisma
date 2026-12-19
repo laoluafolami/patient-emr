@@ -15,6 +15,8 @@ enum UserRole {
   NURSE
   DOCTOR
   ADMIN
+  FRONT_DESK
+  LAB_TECHNICIAN
 }
 
 enum UserStatus {
@@ -26,6 +28,7 @@ enum UserStatus {
 enum AppointmentStatus {
   SCHEDULED
   CONFIRMED
+  CHECKED_IN
   COMPLETED
   CANCELLED
   NO_SHOW
@@ -37,46 +40,75 @@ enum LabResultStatus {
   REVIEWED
 }
 
+enum VisitStatus {
+  WAITING // registered at front desk, awaiting vitals
+  TRIAGED // vitals taken, awaiting doctor assignment at front desk
+  ASSIGNED // doctor assigned, awaiting consultation
+  IN_CONSULTATION // doctor is seeing the patient
+  IN_LAB // sent to lab, awaiting samples / results
+  AWAITING_REVIEW // lab results ready, doctor to review with patient
+  COMPLETED
+  CANCELLED
+}
+
+enum LabOrderStatus {
+  ORDERED
+  SAMPLE_COLLECTED
+  RESULT_READY
+  REVIEWED
+  CANCELLED
+}
+
 model User {
-  id                String     @id @default(cuid())
-  email             String     @unique
-  password          String
-  firstName         String
-  lastName          String
-  role              UserRole
-  status            UserStatus @default(ACTIVE)
-  phone             String?
-  dateOfBirth       DateTime?
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
-  createdBy         String?    // Admin who created this user
+  id          String     @id @default(cuid())
+  email       String     @unique
+  password    String
+  firstName   String
+  lastName    String
+  role        UserRole
+  status      UserStatus @default(ACTIVE)
+  phone       String?
+  dateOfBirth DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  createdBy   String? // Admin who created this user
 
   // Password reset
-  resetToken        String?    @unique
-  resetTokenExpiry  DateTime?
+  resetToken       String?   @unique
+  resetTokenExpiry DateTime?
 
   // Email verification
-  emailVerified     Boolean    @default(false)
-  verifyToken       String?    @unique
+  emailVerified Boolean @default(false)
+  verifyToken   String? @unique
 
   // Relations
-  patientProfile    PatientProfile?
-  doctorProfile     DoctorProfile?
-  nurseProfile      NurseProfile?
+  patientProfile PatientProfile?
+  doctorProfile  DoctorProfile?
+  nurseProfile   NurseProfile?
 
   // Appointments
-  patientAppointments  Appointment[] @relation("PatientAppointments")
-  doctorAppointments   Appointment[] @relation("DoctorAppointments")
+  patientAppointments Appointment[] @relation("PatientAppointments")
+  doctorAppointments  Appointment[] @relation("DoctorAppointments")
 
   // Messages
-  sentMessages      Message[]  @relation("SentMessages")
-  receivedMessages  Message[]  @relation("ReceivedMessages")
+  sentMessages     Message[] @relation("SentMessages")
+  receivedMessages Message[] @relation("ReceivedMessages")
 
   // Activity logs
-  activityLogs      ActivityLog[]
+  activityLogs ActivityLog[]
 
   // Sessions
-  sessions          Session[]
+  sessions Session[]
+
+  // Visits & lab workflow
+  patientVisits      Visit[]     @relation("PatientVisits")
+  doctorVisits       Visit[]     @relation("DoctorVisits")
+  orderedLabOrders   LabOrder[]  @relation("OrderedLabOrders")
+  collectedSamples   LabOrder[]  @relation("CollectedSamples")
+  resultedLabOrders  LabOrder[]  @relation("ResultedLabOrders")
+  reviewedLabOrders  LabOrder[]  @relation("ReviewedLabOrders")
+  uploadedLabResults LabResult[] @relation("ResultedLabResults")
+  reviewedLabResults LabResult[] @relation("ReviewedLabResults")
 
   @@map("users")
 }
@@ -90,65 +122,70 @@ model Session {
   ipAddress String?
   userAgent String?
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("sessions")
 }
 
 model PatientProfile {
-  id              String   @id @default(cuid())
-  userId          String   @unique
-  patientId       String   @unique @default(cuid())
-  bloodType       String?
-  allergies       String?
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  patientId        String   @unique @default(cuid())
+  bloodType        String?
+  allergies        String?
   emergencyContact String?
-  emergencyPhone  String?
-  address         String?
-  insuranceNumber String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  emergencyPhone   String?
+  address          String?
+  insuranceNumber  String?
+  // HMO / health insurance cover captured at front-desk registration
+  hmoProvider      String?
+  hmoPlan          String?
+  hmoMemberId      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  vitalSigns      VitalSign[]
-  labResults      LabResult[]
-  prescriptions   Prescription[]
-  consultations   Consultation[]
-  patientRecords  PatientRecord[]
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vitalSigns     VitalSign[]
+  labResults     LabResult[]
+  labOrders      LabOrder[]
+  prescriptions  Prescription[]
+  consultations  Consultation[]
+  patientRecords PatientRecord[]
 
   @@map("patient_profiles")
 }
 
 model DoctorProfile {
-  id              String   @id @default(cuid())
-  userId          String   @unique
-  doctorId        String   @unique @default(cuid())
-  specialization  String?
-  licenseNumber   String?
-  department      String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  doctorId       String   @unique @default(cuid())
+  specialization String?
+  licenseNumber  String?
+  department     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  consultations   Consultation[]
-  reports         Report[]
-  uploadedLabResults LabResult[] @relation("DoctorLabResults")
-  prescriptions   Prescription[]
+  user               User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  consultations      Consultation[]
+  reports            Report[]
+  uploadedLabResults LabResult[]    @relation("DoctorLabResults")
+  prescriptions      Prescription[]
 
   @@map("doctor_profiles")
 }
 
 model NurseProfile {
-  id              String   @id @default(cuid())
-  userId          String   @unique
-  nurseId         String   @unique @default(cuid())
-  department      String?
-  licenseNumber   String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  nurseId       String   @unique @default(cuid())
+  department    String?
+  licenseNumber String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  vitalSigns      VitalSign[]
-  patientRecords  PatientRecord[]
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vitalSigns     VitalSign[]
+  patientRecords PatientRecord[]
 
   @@map("nurse_profiles")
 }
@@ -165,93 +202,112 @@ model Appointment {
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
-  patient     User              @relation("PatientAppointments", fields: [patientId], references: [id])
-  doctor      User              @relation("DoctorAppointments", fields: [doctorId], references: [id])
+  patient      User          @relation("PatientAppointments", fields: [patientId], references: [id])
+  doctor       User          @relation("DoctorAppointments", fields: [doctorId], references: [id])
   consultation Consultation?
+  visit        Visit?
 
+  @@index([scheduledAt])
   @@map("appointments")
 }
 
 model VitalSign {
-  id              String   @id @default(cuid())
+  id               String   @id @default(cuid())
   patientProfileId String
-  nurseProfileId  String?
-  temperature     Float?   // Celsius
-  systolicBP      Int?     // mmHg
-  diastolicBP     Int?     // mmHg
-  heartRate       Int?     // bpm
-  respiratoryRate Int?     // breaths/min
-  oxygenSaturation Float?  // %
-  weight          Float?   // kg
-  height          Float?   // cm
-  notes           String?
-  recordedAt      DateTime @default(now())
-  createdAt       DateTime @default(now())
+  nurseProfileId   String?
+  temperature      Float? // Celsius
+  systolicBP       Int? // mmHg
+  diastolicBP      Int? // mmHg
+  heartRate        Int? // bpm
+  respiratoryRate  Int? // breaths/min
+  oxygenSaturation Float? // %
+  weight           Float? // kg
+  height           Float? // cm
+  notes            String?
+  visitId          String?
+  recordedAt       DateTime @default(now())
+  createdAt        DateTime @default(now())
 
-  patientProfile  PatientProfile @relation(fields: [patientProfileId], references: [id])
-  nurseProfile    NurseProfile?  @relation(fields: [nurseProfileId], references: [id])
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
+  nurseProfile   NurseProfile?  @relation(fields: [nurseProfileId], references: [id])
+  visit          Visit?         @relation(fields: [visitId], references: [id])
 
+  @@index([visitId])
   @@map("vital_signs")
 }
 
 model LabResult {
-  id              String          @id @default(cuid())
+  id               String          @id @default(cuid())
   patientProfileId String
-  doctorProfileId String?
-  testName        String
-  testDate        DateTime
-  status          LabResultStatus @default(PENDING)
-  results         String?         // JSON or text
-  fileUrl         String?
-  notes           String?
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
+  doctorProfileId  String?
+  testName         String
+  testDate         DateTime
+  status           LabResultStatus @default(PENDING)
+  results          String? // JSON or text
+  fileUrl          String? // stored filename (served through an authenticated download route)
+  notes            String?
+  labOrderId       String?
+  attachmentName   String?
+  attachmentMime   String?
+  resultedById     String?
+  resultedAt       DateTime?
+  reviewedById     String?
+  reviewedAt       DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
-  patientProfile  PatientProfile  @relation(fields: [patientProfileId], references: [id])
-  doctorProfile   DoctorProfile?  @relation("DoctorLabResults", fields: [doctorProfileId], references: [id])
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
+  doctorProfile  DoctorProfile? @relation("DoctorLabResults", fields: [doctorProfileId], references: [id])
+  labOrder       LabOrder?      @relation(fields: [labOrderId], references: [id])
+  resultedBy     User?          @relation("ResultedLabResults", fields: [resultedById], references: [id])
+  reviewedBy     User?          @relation("ReviewedLabResults", fields: [reviewedById], references: [id])
 
+  @@index([labOrderId])
   @@map("lab_results")
 }
 
 model Prescription {
-  id              String   @id @default(cuid())
+  id               String    @id @default(cuid())
   patientProfileId String
-  doctorProfileId String
-  medicationName  String
-  dosage          String
-  frequency       String
-  startDate       DateTime
-  endDate         DateTime?
-  instructions    String?
-  isActive        Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  doctorProfileId  String
+  medicationName   String
+  dosage           String
+  frequency        String
+  startDate        DateTime
+  endDate          DateTime?
+  instructions     String?
+  isActive         Boolean   @default(true)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  patientProfile  PatientProfile @relation(fields: [patientProfileId], references: [id])
-  doctorProfile   DoctorProfile  @relation(fields: [doctorProfileId], references: [id])
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
+  doctorProfile  DoctorProfile  @relation(fields: [doctorProfileId], references: [id])
 
   @@map("prescriptions")
 }
 
 model Consultation {
-  id              String   @id @default(cuid())
+  id               String    @id @default(cuid())
   patientProfileId String
-  doctorProfileId String
-  appointmentId   String?  @unique
-  chiefComplaint  String?
-  diagnosis       String?
-  notes           String?
-  followUpDate    DateTime?
-  status          String   @default("in_progress") // in_progress, completed
-  startedAt       DateTime @default(now())
-  completedAt     DateTime?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  doctorProfileId  String
+  appointmentId    String?   @unique
+  visitId          String?   @unique
+  chiefComplaint   String?
+  diagnosis        String?
+  notes            String?
+  followUpDate     DateTime?
+  status           String    @default("in_progress") // in_progress, completed
+  startedAt        DateTime  @default(now())
+  completedAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  patientProfile  PatientProfile @relation(fields: [patientProfileId], references: [id])
-  doctorProfile   DoctorProfile  @relation(fields: [doctorProfileId], references: [id])
-  appointment     Appointment?   @relation(fields: [appointmentId], references: [id])
-  reports         Report[]
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
+  doctorProfile  DoctorProfile  @relation(fields: [doctorProfileId], references: [id])
+  appointment    Appointment?   @relation(fields: [appointmentId], references: [id])
+  visit          Visit?         @relation(fields: [visitId], references: [id])
+  labOrders      LabOrder[]
+  reports        Report[]
 
   @@map("consultations")
 }
@@ -265,58 +321,58 @@ model Report {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  consultation    Consultation @relation(fields: [consultationId], references: [id])
-  doctorProfile   DoctorProfile @relation(fields: [doctorProfileId], references: [id])
+  consultation  Consultation  @relation(fields: [consultationId], references: [id])
+  doctorProfile DoctorProfile @relation(fields: [doctorProfileId], references: [id])
 
   @@map("reports")
 }
 
 model PatientRecord {
-  id              String   @id @default(cuid())
+  id               String   @id @default(cuid())
   patientProfileId String
-  nurseProfileId  String?
-  chiefComplaint  String?
-  symptoms        String?
-  observations    String?
-  notes           String?
-  recordedAt      DateTime @default(now())
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  nurseProfileId   String?
+  chiefComplaint   String?
+  symptoms         String?
+  observations     String?
+  notes            String?
+  recordedAt       DateTime @default(now())
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  patientProfile  PatientProfile @relation(fields: [patientProfileId], references: [id])
-  nurseProfile    NurseProfile?  @relation(fields: [nurseProfileId], references: [id])
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
+  nurseProfile   NurseProfile?  @relation(fields: [nurseProfileId], references: [id])
 
   @@map("patient_records")
 }
 
 model Message {
-  id          String   @id @default(cuid())
-  senderId    String
-  receiverId  String
-  subject     String?
-  content     String
-  isRead      Boolean  @default(false)
-  readAt      DateTime?
-  createdAt   DateTime @default(now())
+  id         String    @id @default(cuid())
+  senderId   String
+  receiverId String
+  subject    String?
+  content    String
+  isRead     Boolean   @default(false)
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
 
-  sender      User     @relation("SentMessages", fields: [senderId], references: [id])
-  receiver    User     @relation("ReceivedMessages", fields: [receiverId], references: [id])
+  sender   User @relation("SentMessages", fields: [senderId], references: [id])
+  receiver User @relation("ReceivedMessages", fields: [receiverId], references: [id])
 
   @@map("messages")
 }
 
 model ActivityLog {
-  id          String   @id @default(cuid())
-  userId      String?
-  action      String
-  resource    String?
-  resourceId  String?
-  details     String?  // JSON
-  ipAddress   String?
-  userAgent   String?
-  createdAt   DateTime @default(now())
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  resource   String?
+  resourceId String?
+  details    String? // JSON
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
 
-  user        User?    @relation(fields: [userId], references: [id])
+  user User? @relation(fields: [userId], references: [id])
 
   @@map("activity_logs")
 }
@@ -331,4 +387,80 @@ model SystemSetting {
   createdAt   DateTime @default(now())
 
   @@map("system_settings")
+}
+
+// ============================================================================
+// Front desk & lab workflow
+// ============================================================================
+
+/// A single patient encounter from front-desk registration to discharge.
+/// Appointments are optional: walk-ins get a Visit with no appointment.
+model Visit {
+  id            String      @id @default(cuid())
+  patientId     String
+  doctorId      String? // assigned at front desk after triage
+  appointmentId String?     @unique
+  status        VisitStatus @default(WAITING)
+  reason        String?
+  checkedInAt   DateTime    @default(now())
+  checkedInById String?
+  triagedAt     DateTime?
+  triagedById   String?
+  assignedAt    DateTime?
+  assignedById  String?
+  startedAt     DateTime?
+  labSentAt     DateTime?
+  completedAt   DateTime?
+  cancelledAt   DateTime?
+  cancelReason  String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  patient      User          @relation("PatientVisits", fields: [patientId], references: [id])
+  doctor       User?         @relation("DoctorVisits", fields: [doctorId], references: [id])
+  appointment  Appointment?  @relation(fields: [appointmentId], references: [id])
+  consultation Consultation?
+  vitalSigns   VitalSign[]
+  labOrders    LabOrder[]
+
+  @@index([status])
+  @@index([patientId])
+  @@index([doctorId])
+  @@index([checkedInAt])
+  @@map("visits")
+}
+
+/// A doctor's request to the laboratory for one or more tests.
+model LabOrder {
+  id                  String         @id @default(cuid())
+  visitId             String?
+  patientProfileId    String
+  orderedById         String
+  status              LabOrderStatus @default(ORDERED)
+  clinicalNotes       String?
+  orderedAt           DateTime       @default(now())
+  sampleType          String?
+  sampleCollectedAt   DateTime?
+  sampleCollectedById String?
+  resultReadyAt       DateTime?
+  resultedById        String?
+  reviewedAt          DateTime?
+  reviewedById        String?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  visit             Visit?         @relation(fields: [visitId], references: [id])
+  patientProfile    PatientProfile @relation(fields: [patientProfileId], references: [id])
+  orderedBy         User           @relation("OrderedLabOrders", fields: [orderedById], references: [id])
+  sampleCollectedBy User?          @relation("CollectedSamples", fields: [sampleCollectedById], references: [id])
+  resultedBy        User?          @relation("ResultedLabOrders", fields: [resultedById], references: [id])
+  reviewedBy        User?          @relation("ReviewedLabOrders", fields: [reviewedById], references: [id])
+  results           LabResult[]
+  consultation      Consultation?  @relation(fields: [consultationId], references: [id])
+  consultationId    String?
+
+  @@index([status])
+  @@index([visitId])
+  @@index([patientProfileId])
+  @@map("lab_orders")
 }

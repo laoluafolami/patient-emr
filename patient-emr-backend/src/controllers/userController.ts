@@ -32,9 +32,9 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
       throw new ApiError(400, lastNameValidation.message || 'Invalid last name.');
     }
 
-    const validRoles = ['PATIENT', 'NURSE', 'DOCTOR', 'ADMIN'];
+    const validRoles = ['PATIENT', 'NURSE', 'DOCTOR', 'ADMIN', 'FRONT_DESK', 'LAB_TECHNICIAN'];
     if (!role || !validRoles.includes(role.toUpperCase())) {
-      throw new ApiError(400, 'Invalid role. Must be PATIENT, NURSE, DOCTOR, or ADMIN.');
+      throw new ApiError(400, 'Invalid role. Must be PATIENT, NURSE, DOCTOR, ADMIN, FRONT_DESK, or LAB_TECHNICIAN.');
     }
 
     // Check if email already exists

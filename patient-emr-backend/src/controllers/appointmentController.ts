@@ -101,14 +101,17 @@ export const getAppointments = async (req: Request, res: Response, next: NextFun
       whereClause.patientId = userId;
     } else if (userRole === 'DOCTOR') {
       whereClause.doctorId = userId;
-    } else if (userRole === 'ADMIN' || userRole === 'NURSE') {
-      // Admin and nurses can see all appointments
+    } else if (['ADMIN', 'NURSE', 'FRONT_DESK'].includes(userRole)) {
+      // Admin, nurses and front desk can see all appointments
     } else {
       throw new ApiError(403, 'Unauthorized to view appointments');
     }
 
     // Filter by status
     if (status) {
+      if (!Object.values(AppointmentStatus).includes(status as AppointmentStatus)) {
+        throw new ApiError(400, 'Invalid appointment status');
+      }
       whereClause.status = status as AppointmentStatus;
     }
 
@@ -208,6 +211,7 @@ export const getAppointmentById = async (req: Request, res: Response, next: Next
     if (
       userRole !== 'ADMIN' &&
       userRole !== 'NURSE' &&
+      userRole !== 'FRONT_DESK' &&
       appointment.patientId !== userId &&
       appointment.doctorId !== userId
     ) {
@@ -243,9 +247,14 @@ export const updateAppointment = async (req: Request, res: Response, next: NextF
     }
 
     // Check authorization
+    if (status && !Object.values(AppointmentStatus).includes(status)) {
+      throw new ApiError(400, 'Invalid appointment status');
+    }
+
     const canUpdate =
       userRole === 'ADMIN' ||
       userRole === 'NURSE' ||
+      userRole === 'FRONT_DESK' ||
       appointment.patientId === userId ||
       appointment.doctorId === userId;
 
@@ -319,6 +328,7 @@ export const deleteAppointment = async (req: Request, res: Response, next: NextF
     // Check authorization
     const canDelete =
       userRole === 'ADMIN' ||
+      userRole === 'FRONT_DESK' ||
       appointment.patientId === userId ||
       appointment.doctorId === userId;
 
