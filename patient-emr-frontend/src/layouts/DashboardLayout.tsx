@@ -7,7 +7,7 @@ import { Logo } from '../components/Logo';
 import { SessionNotice, SessionExpiryModal } from '../components/SessionGuard';
 import { NotificationBell } from '../components/NotificationBell';
 import { REALTIME_EVENT } from '../context/NotificationContext';
-import { messageService, appointmentService, visitService, labOrderService } from '../services/emrService';
+import { messageService, appointmentService, visitService, labOrderService, organisationService } from '../services/emrService';
 
 /* ─────────────────────────────────────────────────────────────
    NAV ITEM TYPES
@@ -335,10 +335,19 @@ const TopBar: React.FC<{
   const navigate = useNavigate();
   const config = roleConfig[role];
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [orgName, setOrgName] = useState('MediCore');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const userMenuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let cancelled = false;
+    organisationService.get()
+      .then((org) => { if (!cancelled && org?.name) setOrgName(org.name); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) setUserMenuOpen(false);
@@ -368,7 +377,7 @@ const TopBar: React.FC<{
           </button>
           {pageTitle && (
             <div className="hidden sm:flex items-center gap-2">
-              <span className="text-neutral-400 dark:text-neutral-600 text-sm">MediCore</span>
+              <span className="text-neutral-400 dark:text-neutral-600 text-sm">{orgName}</span>
               <svg className="w-3 h-3 text-neutral-300 dark:text-neutral-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
               <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">{pageTitle}</span>
             </div>

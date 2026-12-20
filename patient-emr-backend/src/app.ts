@@ -28,6 +28,7 @@ import settingsRoutes from './routes/settings';
 import systemRoutes from './routes/system';
 import visitRoutes from './routes/visits';
 import inviteRoutes from './routes/invites';
+import organisationRoutes from './routes/organisation';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
@@ -105,6 +106,7 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/system', systemRoutes);
 app.use('/api/visits', visitRoutes);
 app.use('/api/invites', inviteRoutes);
+app.use('/api/organisation', organisationRoutes);
 
 // ============================================================================
 // ERROR HANDLING

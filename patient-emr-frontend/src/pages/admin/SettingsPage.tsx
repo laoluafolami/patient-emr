@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { useApi } from '../../hooks/useApi';
-import { SystemMonitorData, SystemSettingValues, apiMessage, settingsService, systemService } from '../../services/emrService';
+import { SystemMonitorData, SystemSettingValues, apiMessage, organisationService, settingsService, systemService } from '../../services/emrService';
 import { useToast, ToastContainer } from '../../components/Toast';
 import { AnimatePresence, ErrorPanel, motion, PageLoader, PageTransition, Reveal } from '../../components/motion';
 
@@ -99,6 +99,35 @@ export const SettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<SystemSettingValues | null>(null);
   const [saved, setSaved] = useState<SystemSettingValues | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+
+  const [orgName, setOrgName] = useState('');
+  const [savedOrgName, setSavedOrgName] = useState('');
+  const [orgState, setOrgState] = useState<'idle' | 'saving' | 'saved'>('idle');
+
+  useEffect(() => {
+    let cancelled = false;
+    organisationService.get()
+      .then((org) => { if (!cancelled) { setOrgName(org.name); setSavedOrgName(org.name); } })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const orgDirty = orgName.trim() !== savedOrgName && orgName.trim().length >= 2;
+  const handleSaveOrg = async () => {
+    if (!orgDirty || orgState === 'saving') return;
+    setOrgState('saving');
+    try {
+      const res = await organisationService.update(orgName.trim());
+      setOrgName(res.data.organisation.name);
+      setSavedOrgName(res.data.organisation.name);
+      setOrgState('saved');
+      toast.success('Clinic profile updated.');
+      window.setTimeout(() => setOrgState('idle'), 2500);
+    } catch (err) {
+      setOrgState('idle');
+      toast.error(apiMessage(err, 'Failed to update the clinic profile.'));
+    }
+  };
 
   useEffect(() => {
     if (data) {
@@ -219,6 +248,31 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <Reveal delay={0.02}>
+        <SectionCard title="Clinic Profile" description="The name shown across this workspace for your clinic" icon="🏥" gradient="from-teal-500 to-emerald-400">
+          <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+            <label className="flex-1">
+              <span className="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-1.5">Clinic name</span>
+              <input
+                type="text"
+                value={orgName}
+                maxLength={120}
+                onChange={(e) => setOrgName(e.target.value)}
+                placeholder="e.g. MediCore Clinic"
+                className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:ring-2 focus:ring-teal-400 focus:border-transparent outline-none transition-all"
+              />
+            </label>
+            <button
+              onClick={handleSaveOrg}
+              disabled={!orgDirty || orgState === 'saving'}
+              className="px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 shadow-elevation-2 transition-all hover:scale-[1.03] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+            >
+              {orgState === 'saving' ? 'Saving...' : orgState === 'saved' ? 'Saved ✓' : 'Update Clinic'}
+            </button>
+          </div>
+        </SectionCard>
+      </Reveal>
 
       <div className="grid lg:grid-cols-2 gap-6">
         <Reveal delay={0.05}>

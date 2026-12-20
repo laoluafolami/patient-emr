@@ -101,7 +101,7 @@ model User {
   doctorAppointments  Appointment[] @relation("DoctorAppointments")
 
   // Scheduling
-  doctorLeaves   DoctorLeave[]   @relation("DoctorLeaves")
+  doctorLeaves    DoctorLeave[]   @relation("DoctorLeaves")
   patientWaitlist WaitlistEntry[] @relation("PatientWaitlist")
   doctorWaitlist  WaitlistEntry[] @relation("DoctorWaitlist")
 
@@ -133,15 +133,16 @@ model User {
   accessGrantsGiven    PatientAccessGrant[] @relation("GrantedAccess")
 
   // Staff invitations sent by this admin
-  sentInvites Invite[] @relation("SentInvites")
+  sentInvites    Invite[]     @relation("SentInvites")
+  organisationId String       @default("org_default")
 
   @@map("users")
 }
 
 model Session {
-  id        String   @id @default(cuid())
-  userId    String
-  token     String   @unique
+  id           String   @id @default(cuid())
+  userId       String
+  token        String   @unique
   expiresAt    DateTime
   createdAt    DateTime @default(now())
   lastActiveAt DateTime @default(now())
@@ -191,6 +192,7 @@ model PatientProfile {
   prescriptions  Prescription[]
   consultations  Consultation[]
   patientRecords PatientRecord[]
+  organisationId String          @default("org_default")
 
   @@map("patient_profiles")
 }
@@ -210,6 +212,7 @@ model DoctorProfile {
   reports            Report[]
   uploadedLabResults LabResult[]    @relation("DoctorLabResults")
   prescriptions      Prescription[]
+  organisationId     String         @default("org_default")
 
   @@map("doctor_profiles")
 }
@@ -226,31 +229,33 @@ model NurseProfile {
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   vitalSigns     VitalSign[]
   patientRecords PatientRecord[]
+  organisationId String          @default("org_default")
 
   @@map("nurse_profiles")
 }
 
 model Appointment {
-  id          String            @id @default(cuid())
-  patientId   String
-  doctorId    String
-  scheduledAt DateTime
-  duration    Int               @default(30) // minutes
-  status      AppointmentStatus @default(SCHEDULED)
-  notes       String?
-  reason      String?
-  rescheduledAt  DateTime?
-  rescheduleCount Int            @default(0)
-  cancelledAt    DateTime?
-  cancelledById  String?
-  cancelReason   String?
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  id              String            @id @default(cuid())
+  patientId       String
+  doctorId        String
+  scheduledAt     DateTime
+  duration        Int               @default(30) // minutes
+  status          AppointmentStatus @default(SCHEDULED)
+  notes           String?
+  reason          String?
+  rescheduledAt   DateTime?
+  rescheduleCount Int               @default(0)
+  cancelledAt     DateTime?
+  cancelledById   String?
+  cancelReason    String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
-  patient      User          @relation("PatientAppointments", fields: [patientId], references: [id])
-  doctor       User          @relation("DoctorAppointments", fields: [doctorId], references: [id])
-  consultation Consultation?
-  visit        Visit?
+  patient        User          @relation("PatientAppointments", fields: [patientId], references: [id])
+  doctor         User          @relation("DoctorAppointments", fields: [doctorId], references: [id])
+  consultation   Consultation?
+  visit          Visit?
+  organisationId String        @default("org_default")
 
   @@index([scheduledAt])
   @@map("appointments")
@@ -274,7 +279,8 @@ model DoctorLeave {
   cancelledAt DateTime?
   createdAt   DateTime  @default(now())
 
-  doctor User @relation("DoctorLeaves", fields: [doctorId], references: [id], onDelete: Cascade)
+  doctor         User         @relation("DoctorLeaves", fields: [doctorId], references: [id], onDelete: Cascade)
+  organisationId String       @default("org_default")
 
   @@index([doctorId, startDate, endDate])
   @@map("doctor_leaves")
@@ -293,8 +299,9 @@ model WaitlistEntry {
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
-  patient User  @relation("PatientWaitlist", fields: [patientId], references: [id], onDelete: Cascade)
-  doctor  User? @relation("DoctorWaitlist", fields: [doctorId], references: [id])
+  patient        User         @relation("PatientWaitlist", fields: [patientId], references: [id], onDelete: Cascade)
+  doctor         User?        @relation("DoctorWaitlist", fields: [doctorId], references: [id])
+  organisationId String       @default("org_default")
 
   @@index([status, doctorId])
   @@index([patientId])
@@ -321,6 +328,7 @@ model VitalSign {
   patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
   nurseProfile   NurseProfile?  @relation(fields: [nurseProfileId], references: [id])
   visit          Visit?         @relation(fields: [visitId], references: [id])
+  organisationId String         @default("org_default")
 
   @@index([visitId])
   @@map("vital_signs")
@@ -351,6 +359,7 @@ model LabResult {
   labOrder       LabOrder?      @relation(fields: [labOrderId], references: [id])
   resultedBy     User?          @relation("ResultedLabResults", fields: [resultedById], references: [id])
   reviewedBy     User?          @relation("ReviewedLabResults", fields: [reviewedById], references: [id])
+  organisationId String         @default("org_default")
 
   @@index([labOrderId])
   @@map("lab_results")
@@ -372,6 +381,7 @@ model Prescription {
 
   patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
   doctorProfile  DoctorProfile  @relation(fields: [doctorProfileId], references: [id])
+  organisationId String         @default("org_default")
 
   @@map("prescriptions")
 }
@@ -398,6 +408,7 @@ model Consultation {
   visit          Visit?         @relation(fields: [visitId], references: [id])
   labOrders      LabOrder[]
   reports        Report[]
+  organisationId String         @default("org_default")
 
   @@map("consultations")
 }
@@ -411,8 +422,9 @@ model Report {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  consultation  Consultation  @relation(fields: [consultationId], references: [id])
-  doctorProfile DoctorProfile @relation(fields: [doctorProfileId], references: [id])
+  consultation   Consultation  @relation(fields: [consultationId], references: [id])
+  doctorProfile  DoctorProfile @relation(fields: [doctorProfileId], references: [id])
+  organisationId String        @default("org_default")
 
   @@map("reports")
 }
@@ -431,6 +443,7 @@ model PatientRecord {
 
   patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
   nurseProfile   NurseProfile?  @relation(fields: [nurseProfileId], references: [id])
+  organisationId String         @default("org_default")
 
   @@map("patient_records")
 }
@@ -445,8 +458,9 @@ model Message {
   readAt     DateTime?
   createdAt  DateTime  @default(now())
 
-  sender   User @relation("SentMessages", fields: [senderId], references: [id])
-  receiver User @relation("ReceivedMessages", fields: [receiverId], references: [id])
+  sender         User         @relation("SentMessages", fields: [senderId], references: [id])
+  receiver       User         @relation("ReceivedMessages", fields: [receiverId], references: [id])
+  organisationId String       @default("org_default")
 
   @@map("messages")
 }
@@ -463,7 +477,8 @@ model Notification {
   readAt    DateTime?
   createdAt DateTime  @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisationId String       @default("org_default")
 
   @@index([userId, isRead, createdAt])
   @@index([userId, createdAt])
@@ -481,7 +496,8 @@ model ActivityLog {
   userAgent  String?
   createdAt  DateTime @default(now())
 
-  user User? @relation(fields: [userId], references: [id])
+  user           User?        @relation(fields: [userId], references: [id])
+  organisationId String       @default("org_default")
 
   @@map("activity_logs")
 }
@@ -525,12 +541,13 @@ model Visit {
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
-  patient      User          @relation("PatientVisits", fields: [patientId], references: [id])
-  doctor       User?         @relation("DoctorVisits", fields: [doctorId], references: [id])
-  appointment  Appointment?  @relation(fields: [appointmentId], references: [id])
-  consultation Consultation?
-  vitalSigns   VitalSign[]
-  labOrders    LabOrder[]
+  patient        User          @relation("PatientVisits", fields: [patientId], references: [id])
+  doctor         User?         @relation("DoctorVisits", fields: [doctorId], references: [id])
+  appointment    Appointment?  @relation(fields: [appointmentId], references: [id])
+  consultation   Consultation?
+  vitalSigns     VitalSign[]
+  labOrders      LabOrder[]
+  organisationId String        @default("org_default")
 
   @@index([status])
   @@index([patientId])
@@ -567,6 +584,7 @@ model LabOrder {
   results           LabResult[]
   consultation      Consultation?  @relation(fields: [consultationId], references: [id])
   consultationId    String?
+  organisationId    String         @default("org_default")
 
   @@index([status])
   @@index([visitId])
@@ -584,8 +602,9 @@ model PatientAccessGrant {
   revokedAt       DateTime?
   createdAt       DateTime  @default(now())
 
-  patient   User @relation("PatientAccessGrants", fields: [patientUserId], references: [id], onDelete: Cascade)
-  grantedTo User @relation("GrantedAccess", fields: [grantedToUserId], references: [id], onDelete: Cascade)
+  patient        User   @relation("PatientAccessGrants", fields: [patientUserId], references: [id], onDelete: Cascade)
+  grantedTo      User   @relation("GrantedAccess", fields: [grantedToUserId], references: [id], onDelete: Cascade)
+  organisationId String @default("org_default")
 
   @@index([grantedToUserId, patientUserId])
   @@index([patientUserId])
@@ -615,9 +634,22 @@ model Invite {
   createdAt   DateTime     @default(now())
   invitedById String
 
-  invitedBy User @relation("SentInvites", fields: [invitedById], references: [id], onDelete: Cascade)
+  invitedBy      User         @relation("SentInvites", fields: [invitedById], references: [id], onDelete: Cascade)
+  organisationId String       @default("org_default")
 
   @@index([email])
   @@index([status])
   @@map("invites")
+}
+
+model Organisation {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  plan      String   @default("STARTER")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("organisations")
 }

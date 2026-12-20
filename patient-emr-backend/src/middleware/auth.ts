@@ -4,6 +4,7 @@ import { UserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { ApiError } from './errorHandler';
 import { loadSettings } from '../utils/settings';
+import { runWithTenant } from '../lib/tenant';
 
 // Extend Express Request to include user
 declare global {
@@ -13,6 +14,7 @@ declare global {
         userId: string;
         email: string;
         role: UserRole;
+        organisationId: string;
       };
       sessionId?: string;
     }
@@ -52,7 +54,7 @@ export const authenticate = async (
     // Check if session exists and is valid
     const session = await prisma.session.findUnique({
       where: { token },
-      include: { user: { select: { id: true, email: true, role: true, status: true } } },
+      include: { user: { select: { id: true, email: true, role: true, status: true, organisationId: true } } },
     });
 
     if (!session) {
@@ -95,10 +97,13 @@ export const authenticate = async (
       userId: decoded.userId,
       email: decoded.email,
       role: decoded.role,
+      organisationId: session.user.organisationId,
     };
     req.sessionId = session.id;
 
-    next();
+    // Everything downstream of this point (route handlers, services, the Prisma extension)
+    // runs inside the caller's organisation, so no handler can read or write another clinic.
+    runWithTenant(session.user.organisationId, () => next());
   } catch (error) {
     next(error);
   }

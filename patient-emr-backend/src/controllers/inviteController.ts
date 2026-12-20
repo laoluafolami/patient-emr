@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { InviteStatus, UserRole as PrismaUserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
+import { runWithTenant } from '../lib/tenant';
 import { validateEmail, validatePassword, validateName, sanitizeString } from '../utils/validation';
 import { sendEmail, emailTemplates } from '../utils/email';
 import { ApiError } from '../middleware/errorHandler';
@@ -305,6 +306,9 @@ export const acceptInvite = async (req: Request, res: Response, next: NextFuncti
       throw new ApiError(410, INVITE_GONE_MESSAGE);
     }
 
+    // The invitee is not signed in yet, so the invite's organisation is the tenant for the
+    // account, the role profile and the audit entry created below.
+    await runWithTenant(invite.organisationId, async () => {
     const existingUser = await prisma.user.findUnique({ where: { email: invite.email }, select: { id: true } });
     if (existingUser) {
       throw new ApiError(409, 'An account with this email already exists. Please sign in instead.');
@@ -347,6 +351,7 @@ export const acceptInvite = async (req: Request, res: Response, next: NextFuncti
       success: true,
       message: 'Your account is ready. You can now sign in with your new password.',
       data: { user },
+    });
     });
   } catch (error) {
     next(error);

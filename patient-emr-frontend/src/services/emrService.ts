@@ -611,6 +611,21 @@ export const settingsService = {
     (await apiClient.put<{ success: boolean; message: string; data: { settings: SystemSettingValues } }>('/settings', payload)).data,
 };
 
+export interface OrganisationInfo {
+  id: string;
+  name: string;
+  slug: string;
+  plan: string;
+  createdAt?: string;
+}
+
+export const organisationService = {
+  get: async () =>
+    (await apiClient.get<{ success: boolean; data: { organisation: OrganisationInfo } }>('/organisation')).data.data.organisation,
+  update: async (name: string) =>
+    (await apiClient.patch<{ success: boolean; data: { organisation: OrganisationInfo } }>('/organisation', { name })).data,
+};
+
 export const systemService = {
   monitor: async () => (await apiClient.get<{ success: boolean; data: SystemMonitorData }>('/system/monitor')).data.data,
   revokeSession: async (id: string) => (await apiClient.post(`/system/sessions/${id}/logout`)).data,
