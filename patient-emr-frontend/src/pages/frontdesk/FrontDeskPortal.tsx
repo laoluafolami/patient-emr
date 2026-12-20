@@ -5,6 +5,7 @@ import { FrontDeskQueuePage } from './FrontDeskQueuePage';
 import { FrontDeskRegisterPage } from './FrontDeskRegisterPage';
 import { ProfilePage } from '../shared/ProfilePage';
 import { ChangePasswordPage } from '../shared/ChangePasswordPage';
+import { SecurityPage } from '../shared/SecurityPage';
 
 const navItems: NavItem[] = [
   {
@@ -38,6 +39,7 @@ export const FrontDeskPortal: React.FC = () => (
       <Route path="register" element={<FrontDeskRegisterPage />} />
       <Route path="profile" element={<ProfilePage />} />
       <Route path="change-password" element={<ChangePasswordPage />} />
+      <Route path="security" element={<SecurityPage />} />
       <Route path="*" element={<Navigate to="queue" replace />} />
     </Routes>
   </DashboardLayout>

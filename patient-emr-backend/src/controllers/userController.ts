@@ -162,6 +162,7 @@ export const getUsers = async (req: Request, res: Response, next: NextFunction):
           phone: true,
           createdAt: true,
           createdBy: true,
+          mfaEnabled: true,
         },
         orderBy: { createdAt: 'desc' },
         skip: offset,
@@ -335,6 +336,38 @@ export const adminResetPassword = async (req: Request, res: Response, next: Next
     res.status(200).json({
       success: true,
       message: `Password reset successfully. New credentials have been sent to ${user.email}.`,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/users/:id/reset-mfa
+ * Admin escape hatch when a staff member loses their authenticator device and recovery codes.
+ * Turns MFA off for that account; the user can enrol a new device after signing in.
+ */
+export const adminResetMfa = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, email: true, firstName: true, lastName: true, mfaEnabled: true } });
+    if (!user) {
+      throw new ApiError(404, 'User not found.');
+    }
+    if (!user.mfaEnabled) {
+      throw new ApiError(400, 'Two-factor authentication is not enabled for this user.');
+    }
+
+    await prisma.$transaction([
+      prisma.user.update({ where: { id }, data: { mfaEnabled: false, mfaSecret: null, mfaPendingSecret: null } }),
+      prisma.mfaRecoveryCode.deleteMany({ where: { userId: id } }),
+    ]);
+
+    await logActivity(req.user?.userId, 'ADMIN_MFA_RESET', 'users', id, { targetEmail: user.email }, req);
+
+    res.status(200).json({
+      success: true,
+      message: `Two-factor authentication has been reset for ${user.firstName} ${user.lastName}. They can set up a new authenticator after signing in.`,
     });
   } catch (error) {
     next(error);

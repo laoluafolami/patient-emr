@@ -9,6 +9,7 @@ import { MessagesPage } from './MessagesPage';
 import { RecordsPage } from './RecordsPage';
 import { ProfilePage } from '../shared/ProfilePage';
 import { ChangePasswordPage } from '../shared/ChangePasswordPage';
+import { SecurityPage } from '../shared/SecurityPage';
 
 const navItems: NavItem[] = [
   {
@@ -101,6 +102,7 @@ export const PatientPortal: React.FC = () => (
       <Route path="messages" element={<MessagesPage />} />
       <Route path="profile" element={<ProfilePage />} />
       <Route path="change-password" element={<ChangePasswordPage />} />
+      <Route path="security" element={<SecurityPage />} />
       <Route path="*" element={<Navigate to="dashboard" replace />} />
     </Routes>
   </DashboardLayout>

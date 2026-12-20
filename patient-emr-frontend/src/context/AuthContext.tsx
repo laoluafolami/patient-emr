@@ -1,14 +1,23 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { authService, User } from '../services/authService';
+import { authService, isMfaChallenge, User } from '../services/authService';
 import { TOKEN_KEY } from '../services/apiClient';
 
 const USER_KEY = 'emr_user';
+
+export interface SecondFactor {
+  challengeToken: string;
+  mfaCode?: string;
+  recoveryCode?: string;
+}
+
+/** 'mfa-required' means the password was right but a 6-digit code (or recovery code) is still needed. */
+export type LoginOutcome = { mfaRequired: false } | { mfaRequired: true; challengeToken: string };
 
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, secondFactor?: SecondFactor) => Promise<LoginOutcome>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -58,13 +67,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.removeEventListener('auth:expired', handleExpiry);
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const response = await authService.login({ email, password });
+  const login = useCallback(async (email: string, password: string, secondFactor?: SecondFactor): Promise<LoginOutcome> => {
+    const response = await authService.login({ email, password, ...secondFactor });
+    if (isMfaChallenge(response.data)) {
+      return { mfaRequired: true, challengeToken: response.data.challengeToken };
+    }
     const { token, user: userData } = response.data;
 
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(USER_KEY, JSON.stringify(userData));
     setUser(userData);
+    return { mfaRequired: false };
   }, []);
 
   const logout = useCallback(async () => {

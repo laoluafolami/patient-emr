@@ -28,6 +28,7 @@ interface UserRecord {
   status: string;
   phone?: string | null;
   createdAt: string;
+  mfaEnabled?: boolean;
 }
 
 interface UserFormData {
@@ -92,6 +93,7 @@ const toRecord = (u: any): UserRecord => ({
   status: String(u.status ?? 'INACTIVE'),
   phone: u.phone ?? null,
   createdAt: u.createdAt ?? '',
+  mfaEnabled: !!u.mfaEnabled,
 });
 
 const formatDate = (iso: string): string => {
@@ -234,6 +236,13 @@ export const UserManagementPage: React.FC = () => {
   const [resetStep, setResetStep] = useState<'confirm' | 'success'>('confirm');
   const [resetLoading, setResetLoading] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+
+  // Reset two-factor (MFA) modal
+  const [mfaTarget, setMfaTarget] = useState<UserRecord | null>(null);
+  const [mfaStep, setMfaStep] = useState<'confirm' | 'success'>('confirm');
+  const [mfaLoading, setMfaLoading] = useState(false);
+  const [mfaError, setMfaError] = useState<string | null>(null);
+  const [mfaDoneMessage, setMfaDoneMessage] = useState('');
 
   // Toggle status modal
   const [toggleTarget, setToggleTarget] = useState<UserRecord | null>(null);
@@ -436,6 +445,35 @@ export const UserManagementPage: React.FC = () => {
     }
   };
 
+  const openResetMfa = (u: UserRecord) => {
+    setMfaTarget(u);
+    setMfaStep('confirm');
+    setMfaError(null);
+    setMfaDoneMessage('');
+  };
+
+  const handleResetMfa = async () => {
+    if (!mfaTarget) return;
+    setMfaLoading(true);
+    setMfaError(null);
+    try {
+      const res = await userService.resetMfa(mfaTarget.id);
+      const msg = res?.message || 'Two-factor authentication has been reset.';
+      setMfaDoneMessage(msg);
+      toast.success(msg);
+      setMfaStep('success');
+      setTimeout(() => setMfaTarget(null), 1800);
+      // Reflect the change in the list immediately
+      reload();
+    } catch (err) {
+      const msg = apiMessage(err, 'Failed to reset two-factor authentication.');
+      setMfaError(msg);
+      toast.error(msg);
+    } finally {
+      setMfaLoading(false);
+    }
+  };
+
   const openToggle = (u: UserRecord) => {
     setToggleTarget(u);
     setToggleStep('confirm');
@@ -620,7 +658,15 @@ export const UserManagementPage: React.FC = () => {
                           {u.firstName[0] ?? ''}{u.lastName[0] ?? ''}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-100 truncate">{u.firstName} {u.lastName}</p>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-100 truncate">{u.firstName} {u.lastName}</p>
+                            {u.mfaEnabled && (
+                              <span title="Two-factor authentication is on" className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 flex-shrink-0">
+                                <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
+                                2FA
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">{u.email}</p>
                         </div>
                       </div>
@@ -642,6 +688,11 @@ export const UserManagementPage: React.FC = () => {
                         <button onClick={() => openReset(u)} title="Reset Password" className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/30 transition-all">
                           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" /></svg>
                         </button>
+                        {u.mfaEnabled && (
+                          <button onClick={() => openResetMfa(u)} title="Reset Two-Factor Authentication" className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-all">
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
+                          </button>
+                        )}
                         <button
                           onClick={() => openToggle(u)}
                           title={u.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
@@ -1047,6 +1098,40 @@ export const UserManagementPage: React.FC = () => {
                   </button>
                   <button onClick={handleReset} disabled={resetLoading} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-amber-500 to-orange-400 hover:from-amber-600 hover:to-orange-500 shadow-elevation-2 transition-all disabled:opacity-60">
                     {resetLoading ? <span className="flex items-center justify-center gap-2"><Spinner />Resetting...</span> : 'Reset Password'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </ModalShell>
+        )}
+
+        {/* RESET TWO-FACTOR (MFA) MODAL */}
+        {mfaTarget && (
+          <ModalShell key="mfa-reset" title="Reset Two-Factor Authentication" subtitle={`${mfaTarget.firstName} ${mfaTarget.lastName} · ${mfaTarget.email}`} onClose={() => setMfaTarget(null)}>
+            {mfaStep === 'success' ? (
+              <SuccessCheck label="Two-Factor Reset!" />
+            ) : (
+              <div className="p-5 space-y-4">
+                <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/40">
+                  <p className="text-sm text-emerald-800 dark:text-emerald-200 font-medium">
+                    Reset two-factor authentication for <span className="font-bold">{mfaTarget.firstName} {mfaTarget.lastName}</span>?
+                  </p>
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-1">
+                    Use this only when the user has lost their authenticator device and recovery codes. Their current authenticator and all recovery codes will stop working. After signing in with their password, they will be asked to set up two-factor again.
+                  </p>
+                </div>
+                {mfaDoneMessage && (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/40 rounded-xl px-3 py-2">{mfaDoneMessage}</p>
+                )}
+                {mfaError && (
+                  <p className="text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/20 border border-red-100 dark:border-red-900/40 rounded-xl px-3 py-2">{mfaError}</p>
+                )}
+                <div className="flex gap-3">
+                  <button onClick={() => setMfaTarget(null)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-neutral-600 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-all">
+                    Cancel
+                  </button>
+                  <button onClick={handleResetMfa} disabled={mfaLoading} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-600 hover:to-teal-500 shadow-elevation-2 transition-all disabled:opacity-60">
+                    {mfaLoading ? <span className="flex items-center justify-center gap-2"><Spinner />Resetting...</span> : 'Reset Two-Factor'}
                   </button>
                 </div>
               </div>

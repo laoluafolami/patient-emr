@@ -506,6 +506,7 @@ export const userService = {
   activate: async (id: string) => (await apiClient.post(`/users/${id}/activate`)).data,
   deactivate: async (id: string) => (await apiClient.post(`/users/${id}/deactivate`)).data,
   resetPassword: async (id: string) => (await apiClient.post(`/users/${id}/reset-password`)).data,
+  resetMfa: async (id: string) => (await apiClient.post(`/users/${id}/reset-mfa`)).data,
 };
 
 // ── Staff invitations ────────────────────────────────────────────────────────

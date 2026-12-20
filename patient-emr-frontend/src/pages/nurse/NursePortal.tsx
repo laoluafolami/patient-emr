@@ -6,6 +6,7 @@ import { TriagePage } from './TriagePage';
 import { NursePatientsPage } from './PatientsPage';
 import { ProfilePage } from '../shared/ProfilePage';
 import { ChangePasswordPage } from '../shared/ChangePasswordPage';
+import { SecurityPage } from '../shared/SecurityPage';
 
 const navItems: NavItem[] = [
   {
@@ -39,6 +40,7 @@ export const NursePortal: React.FC = () => (
       <Route path="patients" element={<NursePatientsPage />} />
       <Route path="profile" element={<ProfilePage />} />
       <Route path="change-password" element={<ChangePasswordPage />} />
+      <Route path="security" element={<SecurityPage />} />
       <Route path="*" element={<Navigate to="dashboard" replace />} />
     </Routes>
   </DashboardLayout>

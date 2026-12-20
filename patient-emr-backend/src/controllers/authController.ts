@@ -2,7 +2,8 @@ import { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcryptjs';
 import { UserRole as PrismaUserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
-import { generateToken, generateSecureToken, getTokenExpiry } from '../utils/jwt';
+import { generateToken, generateSecureToken, getTokenExpiry, generateMfaChallengeToken, verifyMfaChallengeToken } from '../utils/jwt';
+import { decryptSecret, verifyTotp, hashRecoveryCode } from '../utils/mfa';
 import { validateEmail, validatePassword, sanitizeString } from '../utils/validation';
 import { sendEmail, emailTemplates } from '../utils/email';
 import { ApiError } from '../middleware/errorHandler';
@@ -72,6 +73,60 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       throw new ApiError(401, 'Invalid email or password.');
     }
 
+    // Second factor: when the account has MFA enabled, a correct password only earns a
+    // short-lived challenge token; the session is created after the TOTP/recovery code checks out.
+    if (user.mfaEnabled) {
+      const mfaCode = typeof req.body.mfaCode === 'string' ? req.body.mfaCode.trim() : '';
+      const recoveryCode = typeof req.body.recoveryCode === 'string' ? req.body.recoveryCode.trim() : '';
+
+      if (!mfaCode && !recoveryCode) {
+        res.status(200).json({
+          success: true,
+          message: 'Two-factor authentication required.',
+          data: { mfaRequired: true, challengeToken: generateMfaChallengeToken(user.id) },
+        });
+        return;
+      }
+
+      const challengeToken = typeof req.body.challengeToken === 'string' ? req.body.challengeToken : '';
+      if (verifyMfaChallengeToken(challengeToken) !== user.id) {
+        throw new ApiError(401, 'Your verification session has expired. Please sign in again.');
+      }
+
+      let verified = false;
+      let usedRecoveryCode = false;
+      if (mfaCode) {
+        verified = verifyTotp(decryptSecret(user.mfaSecret), mfaCode);
+      } else {
+        const consumed = await prisma.mfaRecoveryCode.updateMany({
+          where: { userId: user.id, codeHash: hashRecoveryCode(recoveryCode), usedAt: null },
+          data: { usedAt: new Date() },
+        });
+        verified = consumed.count === 1;
+        usedRecoveryCode = verified;
+      }
+
+      if (!verified) {
+        const attempts = user.failedLoginAttempts + 1;
+        const lock = attempts >= maxLoginAttempts;
+        await prisma.user.update({
+          where: { id: user.id },
+          data: lock
+            ? { failedLoginAttempts: 0, lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60000) }
+            : { failedLoginAttempts: attempts },
+        });
+        await logActivity(user.id, lock ? 'ACCOUNT_LOCKED' : 'MFA_FAILED', 'auth', user.id, { email: user.email, attempts }, req);
+        if (lock) {
+          throw new ApiError(429, `Too many failed verification attempts. Account locked for ${LOCKOUT_MINUTES} minutes.`);
+        }
+        throw new ApiError(401, mfaCode ? 'Invalid verification code. Check your authenticator app and try again.' : 'Invalid recovery code.');
+      }
+
+      if (usedRecoveryCode) {
+        await logActivity(user.id, 'MFA_RECOVERY_CODE_USED', 'auth', user.id, undefined, req);
+      }
+    }
+
     // Invalidate any existing sessions for this user (single session enforcement)
     await prisma.session.deleteMany({ where: { userId: user.id } });
     if (user.failedLoginAttempts !== 0 || user.lockedUntil) {
@@ -99,7 +154,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
     });
 
     // Log successful login
-    await logActivity(user.id, 'LOGIN_SUCCESS', 'auth', user.id, { role: user.role }, req);
+    await logActivity(user.id, 'LOGIN_SUCCESS', 'auth', user.id, { role: user.role, mfa: user.mfaEnabled }, req);
 
     res.status(200).json({
       success: true,
@@ -305,6 +360,7 @@ export const getMe = async (req: Request, res: Response, next: NextFunction): Pr
         phone: true,
         dateOfBirth: true,
         createdAt: true,
+        mfaEnabled: true,
         patientProfile: { select: { patientId: true } },
         doctorProfile: { select: { doctorId: true, specialization: true, department: true } },
         nurseProfile: { select: { nurseId: true, department: true } },

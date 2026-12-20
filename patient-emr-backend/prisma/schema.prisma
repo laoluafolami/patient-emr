@@ -85,6 +85,12 @@ model User {
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
 
+  // Two-factor authentication (TOTP); secrets are AES-256-GCM encrypted (src/utils/mfa.ts)
+  mfaEnabled       Boolean           @default(false)
+  mfaSecret        String?
+  mfaPendingSecret String?
+  recoveryCodes    MfaRecoveryCode[]
+
   // Relations
   patientProfile PatientProfile?
   doctorProfile  DoctorProfile?
@@ -136,6 +142,19 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("sessions")
+}
+
+model MfaRecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("mfa_recovery_codes")
 }
 
 model PatientProfile {

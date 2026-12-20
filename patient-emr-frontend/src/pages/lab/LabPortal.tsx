@@ -4,6 +4,7 @@ import { DashboardLayout, NavItem } from '../../layouts/DashboardLayout';
 import { LabBenchPage } from './LabBenchPage';
 import { ProfilePage } from '../shared/ProfilePage';
 import { ChangePasswordPage } from '../shared/ChangePasswordPage';
+import { SecurityPage } from '../shared/SecurityPage';
 
 const navItems: NavItem[] = [
   {
@@ -25,6 +26,7 @@ export const LabPortal: React.FC = () => (
       <Route path="bench" element={<LabBenchPage />} />
       <Route path="profile" element={<ProfilePage />} />
       <Route path="change-password" element={<ChangePasswordPage />} />
+      <Route path="security" element={<SecurityPage />} />
       <Route path="*" element={<Navigate to="bench" replace />} />
     </Routes>
   </DashboardLayout>

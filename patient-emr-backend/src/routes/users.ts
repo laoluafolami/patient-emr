@@ -5,6 +5,7 @@ import {
   getUserById,
   updateUser,
   adminResetPassword,
+  adminResetMfa,
   deactivateUser,
   activateUser,
 } from '../controllers/userController';
@@ -19,6 +20,7 @@ router.use(authenticate);
 router.post('/', adminOnly, createUser);
 router.get('/', adminOnly, getUsers);
 router.post('/:id/reset-password', adminOnly, adminResetPassword);
+router.post('/:id/reset-mfa', adminOnly, adminResetMfa);
 router.post('/:id/deactivate', adminOnly, deactivateUser);
 router.post('/:id/activate', adminOnly, activateUser);
 

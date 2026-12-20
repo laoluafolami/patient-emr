@@ -36,6 +36,10 @@ export const LoginPage: React.FC = () => {
   const [error, setError] = useState('');
   const [emailError, setEmailError] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const [mfaChallenge, setMfaChallenge] = useState<string | null>(null);
+  const [mfaMode, setMfaMode] = useState<'totp' | 'recovery'>('totp');
+  const [mfaCode, setMfaCode] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
 
   const redirectByRole = (role: string) => {
     switch (role) {
@@ -79,16 +83,67 @@ export const LoginPage: React.FC = () => {
     return valid;
   };
 
+  const cancelMfa = () => {
+    setMfaChallenge(null);
+    setMfaCode('');
+    setRecoveryCode('');
+    setMfaMode('totp');
+    setError('');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (mfaChallenge) {
+      const second = mfaMode === 'totp' ? mfaCode.replace(/\D/g, '') : recoveryCode.trim();
+      if (mfaMode === 'totp' && second.length !== 6) {
+        setError('Enter the 6-digit code shown in your authenticator app.');
+        return;
+      }
+      if (mfaMode === 'recovery' && !second) {
+        setError('Enter one of your recovery codes.');
+        return;
+      }
+
+      setIsLoading(true);
+      setError('');
+      try {
+        await login(
+          email.trim().toLowerCase(),
+          password,
+          mfaMode === 'totp'
+            ? { challengeToken: mfaChallenge, mfaCode: second }
+            : { challengeToken: mfaChallenge, recoveryCode: second }
+        );
+        // Redirect handled by useEffect above
+      } catch (err: any) {
+        setError(
+          err.response?.data?.message ||
+            (!err.response
+              ? 'Cannot reach the server. Please check your connection and try again.'
+              : 'Verification failed. Please try again.')
+        );
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
     if (!validateForm()) return;
 
     setIsLoading(true);
     setError('');
 
     try {
-      await login(email.trim().toLowerCase(), password);
-      // Redirect handled by useEffect above
+      const outcome = await login(email.trim().toLowerCase(), password);
+      if (outcome.mfaRequired) {
+        setMfaChallenge(outcome.challengeToken);
+        setMfaMode('totp');
+        setMfaCode('');
+        setRecoveryCode('');
+        setError('');
+      }
+      // On success, redirect is handled by useEffect above
     } catch (err: any) {
       const message =
         err.response?.data?.message ||
@@ -143,10 +198,10 @@ export const LoginPage: React.FC = () => {
                 <img src="/logo.png" alt="MediCore EMR" className="w-full h-full object-cover" />
               </div>
               <h1 className="text-2xl font-bold text-neutral-900 dark:text-white font-headline">
-                Welcome Back
+                {mfaChallenge ? 'Two-Step Verification' : 'Welcome Back'}
               </h1>
               <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-                Sign in to MediCore EMR
+                {mfaChallenge ? 'One more step to protect your account' : 'Sign in to MediCore EMR'}
               </p>
             </div>
 
@@ -162,6 +217,8 @@ export const LoginPage: React.FC = () => {
 
             {/* Form */}
             <form onSubmit={handleSubmit} noValidate className="space-y-5">
+              {!mfaChallenge && (
+                <>
               {/* Email field */}
               <div>
                 <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
@@ -246,6 +303,76 @@ export const LoginPage: React.FC = () => {
                 )}
               </div>
 
+                </>
+              )}
+
+              {mfaChallenge && (
+                <div className="space-y-5 animate-slide-up">
+                  <div className="flex items-center gap-3 p-3.5 rounded-xl bg-primary-50 dark:bg-primary-900/20 border border-primary-100 dark:border-primary-800/50">
+                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500 to-secondary-500 flex items-center justify-center text-white flex-shrink-0">
+                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                      </svg>
+                    </div>
+                    <p className="text-xs text-primary-700 dark:text-primary-300 leading-relaxed">
+                      {mfaMode === 'totp' ? (
+                        <>Enter the 6-digit code from your authenticator app for <span className="font-semibold break-all">{email.trim().toLowerCase()}</span>.</>
+                      ) : (
+                        <>Enter one of the single-use recovery codes you saved when you turned on two-factor authentication.</>
+                      )}
+                    </p>
+                  </div>
+
+                  {mfaMode === 'totp' ? (
+                    <div>
+                      <label htmlFor="mfa-code" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
+                        Authentication Code
+                      </label>
+                      <input
+                        id="mfa-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        autoFocus
+                        maxLength={6}
+                        value={mfaCode}
+                        onChange={(e) => {
+                          setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                          setError('');
+                        }}
+                        placeholder="000000"
+                        className="w-full py-3 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white/60 dark:bg-neutral-800/60 backdrop-blur-sm text-center text-2xl font-bold tracking-[0.5em] text-neutral-900 dark:text-white placeholder-neutral-300 dark:placeholder-neutral-600 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary-500/50 focus:border-primary-500"
+                      />
+                      <p className="mt-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+                        The code changes every 30 seconds. Make sure your phone's clock is set to automatic.
+                      </p>
+                    </div>
+                  ) : (
+                    <div>
+                      <label htmlFor="recovery-code" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
+                        Recovery Code
+                      </label>
+                      <input
+                        id="recovery-code"
+                        type="text"
+                        autoComplete="off"
+                        autoFocus
+                        value={recoveryCode}
+                        onChange={(e) => {
+                          setRecoveryCode(e.target.value.toUpperCase());
+                          setError('');
+                        }}
+                        placeholder="XXXX-XXXX"
+                        className="w-full py-3 px-4 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white/60 dark:bg-neutral-800/60 backdrop-blur-sm text-center text-lg font-semibold tracking-[0.3em] text-neutral-900 dark:text-white placeholder-neutral-300 dark:placeholder-neutral-600 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary-500/50 focus:border-primary-500"
+                      />
+                      <p className="mt-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+                        Each recovery code works once. You can generate new codes in Security after signing in.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Submit button */}
               <button
                 type="submit"
@@ -258,17 +385,39 @@ export const LoginPage: React.FC = () => {
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                     </svg>
-                    Signing in...
+                    {mfaChallenge ? 'Verifying...' : 'Signing in...'}
                   </span>
                 ) : (
                   <span className="flex items-center justify-center gap-2">
-                    Sign In
+                    {mfaChallenge ? 'Verify & Sign In' : 'Sign In'}
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
                     </svg>
                   </span>
                 )}
               </button>
+
+              {mfaChallenge && (
+                <div className="flex items-center justify-between pt-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMfaMode(mfaMode === 'totp' ? 'recovery' : 'totp');
+                      setError('');
+                    }}
+                    className="font-medium text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300 transition-colors"
+                  >
+                    {mfaMode === 'totp' ? 'Use a recovery code instead' : 'Use your authenticator app instead'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cancelMfa}
+                    className="font-medium text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors"
+                  >
+                    ← Back to sign in
+                  </button>
+                </div>
+              )}
             </form>
 
             {/* Info note */}

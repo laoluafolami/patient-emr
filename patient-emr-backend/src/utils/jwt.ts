@@ -41,6 +41,24 @@ export const verifyToken = (token: string): JwtPayload => {
 };
 
 /**
+ * Short-lived token issued after a correct password when the account has MFA enabled.
+ * It only proves the password step passed; it cannot be used for API access (the
+ * authenticate middleware requires a matching Session row, which this token has none).
+ */
+export const generateMfaChallengeToken = (userId: string): string =>
+  jwt.sign({ userId, purpose: 'mfa-challenge' }, JWT_SECRET, { expiresIn: '5m' });
+
+export const verifyMfaChallengeToken = (token: string): string | null => {
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as { userId?: string; purpose?: string };
+    if (decoded.purpose !== 'mfa-challenge' || !decoded.userId) return null;
+    return decoded.userId;
+  } catch {
+    return null;
+  }
+};
+
+/**
  * Generate a secure random token for password reset / email verification
  */
 export const generateSecureToken = (): string => {
