@@ -886,6 +886,147 @@ export const labOrderService = {
     (await apiClient.get<Blob>(`/lab-orders/results/${resultId}/file`, { responseType: 'blob' })).data,
 };
 
+// ── Billing ─────────────────────────────────────────────────────────────────
+export type InvoiceStatus = 'DRAFT' | 'ISSUED' | 'PARTIALLY_PAID' | 'PAID' | 'VOID';
+export type PaymentMethod = 'CASH' | 'TRANSFER' | 'CARD' | 'PAYSTACK' | 'HMO';
+export type ClaimStatus = 'NONE' | 'PENDING' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'SETTLED';
+export type BillingItemCategory = 'CONSULTATION' | 'LAB' | 'MEDICATION' | 'PROCEDURE' | 'OTHER';
+
+export interface InvoiceItem {
+  id: string;
+  description: string;
+  category: string;
+  quantity: number;
+  unitPriceKobo: number;
+  totalKobo: number;
+}
+
+export interface InvoicePayment {
+  id: string;
+  amountKobo: number;
+  method: PaymentMethod;
+  reference: string | null;
+  notes: string | null;
+  receivedAt: string;
+  receivedBy: string;
+}
+
+export interface Invoice {
+  id: string;
+  invoiceNumber: string;
+  status: InvoiceStatus;
+  currency: string;
+  subtotalKobo: number;
+  discountKobo: number;
+  totalKobo: number;
+  amountPaidKobo: number;
+  balanceKobo: number;
+  notes: string | null;
+  issuedAt: string;
+  voidedAt: string | null;
+  voidReason: string | null;
+  isHmo: boolean;
+  hmoProvider: string | null;
+  hmoMemberId: string | null;
+  claimStatus: ClaimStatus;
+  claimNumber: string | null;
+  claimSubmittedAt: string | null;
+  claimApprovedAmountKobo: number | null;
+  claimNote: string | null;
+  visitId: string | null;
+  patient: {
+    id: string;
+    name: string;
+    patientId: string | null;
+    email: string;
+    hmoProvider: string | null;
+    hmoMemberId: string | null;
+  };
+  issuedBy: { id: string; firstName: string; lastName: string } | null;
+  items: InvoiceItem[];
+  payments: InvoicePayment[];
+}
+
+export interface BillingSummary {
+  totalInvoicedKobo: number;
+  outstandingKobo: number;
+  openInvoiceCount: number;
+  unpaidInvoiceCount: number;
+  todayCollectedKobo: number;
+  todayPaymentCount: number;
+  hmoClaimsPending: number;
+  hmoApprovedPendingSettlement: number;
+  hmoApprovedAmountKobo: number;
+  recentPayments: Array<{
+    id: string;
+    amountKobo: number;
+    method: PaymentMethod;
+    receivedAt: string;
+    invoiceNumber: string;
+    patientName: string;
+  }>;
+}
+
+export interface CreateInvoicePayload {
+  patientId: string;
+  visitId?: string;
+  items: Array<{ description: string; category: BillingItemCategory; quantity: number; unitPriceKobo: number }>;
+  discountKobo?: number;
+  notes?: string;
+  isHmo?: boolean;
+  hmoProvider?: string;
+  hmoMemberId?: string;
+}
+
+export const billingService = {
+  summary: async () =>
+    (await apiClient.get<{ success: boolean; data: { summary: BillingSummary } }>('/billing/summary')).data.data.summary,
+  list: async (params?: { status?: string; search?: string; patientId?: string; limit?: number; offset?: number }) =>
+    (await apiClient.get<{ success: boolean; data: { invoices: Invoice[]; total: number } }>('/billing/invoices', { params })).data.data,
+  get: async (id: string) =>
+    (await apiClient.get<{ success: boolean; data: { invoice: Invoice } }>(`/billing/invoices/${id}`)).data.data.invoice,
+  create: async (payload: CreateInvoicePayload) =>
+    (await apiClient.post<{ success: boolean; message?: string; data: { invoice: Invoice } }>('/billing/invoices', payload)).data,
+  recordPayment: async (
+    id: string,
+    payload: { amountKobo: number; method: PaymentMethod; reference?: string; notes?: string },
+    idempotencyKey?: string
+  ) =>
+    (
+      await apiClient.post<{ success: boolean; message?: string; data: { invoice: Invoice; duplicate: boolean } }>(
+        `/billing/invoices/${id}/payments`,
+        payload,
+        { headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined }
+      )
+    ).data,
+  voidInvoice: async (id: string, reason: string) =>
+    (await apiClient.post<{ success: boolean; data: { invoice: Invoice } }>(`/billing/invoices/${id}/void`, { reason })).data.data.invoice,
+  claims: async (params?: { status?: string; limit?: number; offset?: number }) =>
+    (await apiClient.get<{ success: boolean; data: { claims: Invoice[]; total: number } }>('/billing/claims', { params })).data.data,
+  claimAction: async (
+    id: string,
+    payload: { action: 'submit' | 'approve' | 'reject'; approvedAmountKobo?: number; claimNote?: string; claimNumber?: string }
+  ) =>
+    (await apiClient.post<{ success: boolean; data: { invoice: Invoice } }>(`/billing/invoices/${id}/claim`, payload)).data.data.invoice,
+  settleClaim: async (id: string) =>
+    (await apiClient.post<{ success: boolean; data: { invoice: Invoice; duplicate: boolean } }>(`/billing/invoices/${id}/claim/settle`)).data.data.invoice,
+  paystackLink: async (id: string) =>
+    (await apiClient.post<{ success: boolean; data: { authorizationUrl: string; reference: string } }>(`/billing/invoices/${id}/paystack-link`)).data.data,
+};
+
+/** Format an integer kobo amount as Naira, e.g. 500000 → ₦5,000.00 */
+export const formatNaira = (kobo?: number | null): string => {
+  const value = (kobo ?? 0) / 100;
+  return `₦${value.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+/** Parse a Naira amount typed by a user into integer kobo; null when invalid. */
+export const koboFromNaira = (input: string | number): number | null => {
+  const cleaned = String(input).replace(/[₦,\s]/g, '');
+  if (!cleaned || !/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  return Math.round(Number(cleaned) * 100);
+};
+
 // ── Formatting helpers ──────────────────────────────────────────────────────
 export const formatDate = (value?: string | null): string => {
   if (!value) return '—';

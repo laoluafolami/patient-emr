@@ -26,6 +26,9 @@ export const TENANT_MODELS = new Set<string>([
   'LabOrder',
   'PatientAccessGrant',
   'Invite',
+  'Invoice',
+  'InvoiceItem',
+  'Payment',
 ]);
 
 /** relation field name -> target model, taken from the Prisma schema at runtime. */

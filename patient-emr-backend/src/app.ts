@@ -29,6 +29,9 @@ import systemRoutes from './routes/system';
 import visitRoutes from './routes/visits';
 import inviteRoutes from './routes/invites';
 import organisationRoutes from './routes/organisation';
+import billingRoutes from './routes/billing';
+import billingWebhookRoutes from './routes/billingWebhook';
+import fhirRoutes from './routes/fhir';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
@@ -65,7 +68,11 @@ const morganFormat = process.env.NODE_ENV === 'production' ? 'combined' : 'dev';
 app.use(morgan(morganFormat));
 
 // Body parsing
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({
+  limit: '10mb',
+  // Keep the raw body so webhook signatures (Paystack) can be verified byte-for-byte.
+  verify: (req: any, _res, buf) => { req.rawBody = buf; },
+}));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
 // ============================================================================
@@ -107,6 +114,9 @@ app.use('/api/system', systemRoutes);
 app.use('/api/visits', visitRoutes);
 app.use('/api/invites', inviteRoutes);
 app.use('/api/organisation', organisationRoutes);
+app.use('/api/billing/paystack', billingWebhookRoutes); // signed webhook, no user session
+app.use('/api/billing', billingRoutes);
+app.use('/api/fhir', fhirRoutes);
 
 // ============================================================================
 // ERROR HANDLING

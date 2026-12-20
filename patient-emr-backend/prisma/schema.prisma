@@ -118,6 +118,11 @@ model User {
   // Sessions
   sessions Session[]
 
+  // Billing
+  patientInvoices  Invoice[] @relation("PatientInvoices")
+  issuedInvoices   Invoice[] @relation("IssuedInvoices")
+  receivedPayments Payment[] @relation("ReceivedPayments")
+
   // Visits & lab workflow
   patientVisits      Visit[]     @relation("PatientVisits")
   doctorVisits       Visit[]     @relation("DoctorVisits")
@@ -133,8 +138,8 @@ model User {
   accessGrantsGiven    PatientAccessGrant[] @relation("GrantedAccess")
 
   // Staff invitations sent by this admin
-  sentInvites    Invite[]     @relation("SentInvites")
-  organisationId String       @default("org_default")
+  sentInvites    Invite[] @relation("SentInvites")
+  organisationId String   @default("org_default")
 
   @@map("users")
 }
@@ -279,8 +284,8 @@ model DoctorLeave {
   cancelledAt DateTime?
   createdAt   DateTime  @default(now())
 
-  doctor         User         @relation("DoctorLeaves", fields: [doctorId], references: [id], onDelete: Cascade)
-  organisationId String       @default("org_default")
+  doctor         User   @relation("DoctorLeaves", fields: [doctorId], references: [id], onDelete: Cascade)
+  organisationId String @default("org_default")
 
   @@index([doctorId, startDate, endDate])
   @@map("doctor_leaves")
@@ -299,9 +304,9 @@ model WaitlistEntry {
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
-  patient        User         @relation("PatientWaitlist", fields: [patientId], references: [id], onDelete: Cascade)
-  doctor         User?        @relation("DoctorWaitlist", fields: [doctorId], references: [id])
-  organisationId String       @default("org_default")
+  patient        User   @relation("PatientWaitlist", fields: [patientId], references: [id], onDelete: Cascade)
+  doctor         User?  @relation("DoctorWaitlist", fields: [doctorId], references: [id])
+  organisationId String @default("org_default")
 
   @@index([status, doctorId])
   @@index([patientId])
@@ -458,9 +463,9 @@ model Message {
   readAt     DateTime?
   createdAt  DateTime  @default(now())
 
-  sender         User         @relation("SentMessages", fields: [senderId], references: [id])
-  receiver       User         @relation("ReceivedMessages", fields: [receiverId], references: [id])
-  organisationId String       @default("org_default")
+  sender         User   @relation("SentMessages", fields: [senderId], references: [id])
+  receiver       User   @relation("ReceivedMessages", fields: [receiverId], references: [id])
+  organisationId String @default("org_default")
 
   @@map("messages")
 }
@@ -477,8 +482,8 @@ model Notification {
   readAt    DateTime?
   createdAt DateTime  @default(now())
 
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  organisationId String       @default("org_default")
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisationId String @default("org_default")
 
   @@index([userId, isRead, createdAt])
   @@index([userId, createdAt])
@@ -496,8 +501,8 @@ model ActivityLog {
   userAgent  String?
   createdAt  DateTime @default(now())
 
-  user           User?        @relation(fields: [userId], references: [id])
-  organisationId String       @default("org_default")
+  user           User?  @relation(fields: [userId], references: [id])
+  organisationId String @default("org_default")
 
   @@map("activity_logs")
 }
@@ -547,6 +552,7 @@ model Visit {
   consultation   Consultation?
   vitalSigns     VitalSign[]
   labOrders      LabOrder[]
+  invoices       Invoice[]
   organisationId String        @default("org_default")
 
   @@index([status])
@@ -634,8 +640,8 @@ model Invite {
   createdAt   DateTime     @default(now())
   invitedById String
 
-  invitedBy      User         @relation("SentInvites", fields: [invitedById], references: [id], onDelete: Cascade)
-  organisationId String       @default("org_default")
+  invitedBy      User   @relation("SentInvites", fields: [invitedById], references: [id], onDelete: Cascade)
+  organisationId String @default("org_default")
 
   @@index([email])
   @@index([status])
@@ -652,4 +658,107 @@ model Organisation {
   updatedAt DateTime @updatedAt
 
   @@map("organisations")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CARD
+  PAYSTACK
+  HMO
+}
+
+enum ClaimStatus {
+  NONE
+  PENDING
+  SUBMITTED
+  APPROVED
+  REJECTED
+  SETTLED
+}
+
+// All amounts are integer kobo (1 naira = 100 kobo) so totals never drift from float rounding.
+model Invoice {
+  id                      String        @id @default(cuid())
+  invoiceNumber           String        @unique
+  patientId               String
+  visitId                 String?
+  status                  InvoiceStatus @default(ISSUED)
+  currency                String        @default("NGN")
+  subtotalKobo            Int           @default(0)
+  discountKobo            Int           @default(0)
+  totalKobo               Int           @default(0)
+  amountPaidKobo          Int           @default(0)
+  notes                   String?
+  issuedById              String
+  issuedAt                DateTime      @default(now())
+  voidedAt                DateTime?
+  voidReason              String?
+  isHmo                   Boolean       @default(false)
+  hmoProvider             String?
+  hmoMemberId             String?
+  claimStatus             ClaimStatus   @default(NONE)
+  claimNumber             String?
+  claimSubmittedAt        DateTime?
+  claimApprovedAmountKobo Int           @default(0)
+  claimNote               String?
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+
+  patient        User          @relation("PatientInvoices", fields: [patientId], references: [id])
+  visit          Visit?        @relation(fields: [visitId], references: [id])
+  issuedBy       User          @relation("IssuedInvoices", fields: [issuedById], references: [id])
+  items          InvoiceItem[]
+  payments       Payment[]
+  organisationId String        @default("org_default")
+
+  @@index([patientId])
+  @@index([status])
+  @@index([claimStatus])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id            String @id @default(cuid())
+  invoiceId     String
+  description   String
+  category      String @default("CONSULTATION") // CONSULTATION | LAB | MEDICATION | PROCEDURE | OTHER
+  quantity      Int    @default(1)
+  unitPriceKobo Int    @default(0)
+  totalKobo     Int    @default(0)
+
+  invoice        Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  organisationId String  @default("org_default")
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  invoiceId      String
+  amountKobo     Int
+  method         PaymentMethod
+  reference      String? // bank transfer / card / Paystack reference
+  idempotencyKey String? // caller-supplied key so a retried request cannot double-charge
+  notes          String?
+  receivedById   String? // null for provider webhooks
+  receivedAt     DateTime      @default(now())
+
+  invoice        Invoice @relation(fields: [invoiceId], references: [id])
+  receivedBy     User?   @relation("ReceivedPayments", fields: [receivedById], references: [id])
+  organisationId String  @default("org_default")
+
+  @@unique([organisationId, idempotencyKey])
+  @@unique([organisationId, reference])
+  @@index([invoiceId])
+  @@map("payments")
 }

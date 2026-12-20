@@ -326,17 +326,21 @@ router.get('/patients/search', reception, async (req: Request, res: Response, ne
       res.json({ success: true, data: { patients: [] } });
       return;
     }
+    // Every word must match somewhere, so "John Doe" finds the patient whose names are split across two columns.
+    const terms = q.split(/\s+/).filter(Boolean).slice(0, 5);
     const patients = await prisma.user.findMany({
       where: {
         role: 'PATIENT',
         status: 'ACTIVE',
-        OR: [
-          { firstName: { contains: q, mode: 'insensitive' } },
-          { lastName: { contains: q, mode: 'insensitive' } },
-          { phone: { contains: q, mode: 'insensitive' } },
-          { email: { contains: q, mode: 'insensitive' } },
-          { patientProfile: { is: { patientId: { contains: q, mode: 'insensitive' } } } },
-        ],
+        AND: terms.map((term) => ({
+          OR: [
+            { firstName: { contains: term, mode: 'insensitive' as const } },
+            { lastName: { contains: term, mode: 'insensitive' as const } },
+            { phone: { contains: term, mode: 'insensitive' as const } },
+            { email: { contains: term, mode: 'insensitive' as const } },
+            { patientProfile: { is: { patientId: { contains: term, mode: 'insensitive' as const } } } },
+          ],
+        })),
       },
       take: 10,
       orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
