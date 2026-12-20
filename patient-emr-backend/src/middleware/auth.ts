@@ -3,6 +3,7 @@ import { verifyToken } from '../utils/jwt';
 import { UserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { ApiError } from './errorHandler';
+import { loadSettings } from '../utils/settings';
 
 // Extend Express Request to include user
 declare global {
@@ -13,9 +14,13 @@ declare global {
         email: string;
         role: UserRole;
       };
+      sessionId?: string;
     }
   }
 }
+
+// How stale lastActiveAt may get before an authenticated request refreshes it.
+const ACTIVITY_TOUCH_MS = 60 * 1000;
 
 /**
  * Middleware: Verify JWT token and attach user to request
@@ -54,7 +59,8 @@ export const authenticate = async (
       throw new ApiError(401, 'Session not found. Please log in again.');
     }
 
-    if (new Date() > session.expiresAt) {
+    const now = new Date();
+    if (now > session.expiresAt) {
       // Clean up expired session
       await prisma.session.delete({ where: { id: session.id } });
       throw new ApiError(401, 'Your session has expired. Please log in again.');
@@ -64,11 +70,33 @@ export const authenticate = async (
       throw new ApiError(403, 'Your account has been deactivated. Please contact your administrator.');
     }
 
+    // Sliding expiry: the session lifetime comes from the admin setting, and a request made
+    // after half of it has elapsed pushes the expiry back out to a full window. An idle
+    // session still expires on schedule; an active one is not cut off mid-consultation.
+    // The SPA tags its automatic polls with X-Background: 1 once the user has been idle for
+    // a while, so background refreshes do not keep an unattended workstation signed in.
+    const isBackground = req.headers['x-background'] === '1';
+    let expiresAt = session.expiresAt;
+    const staleActivity = !isBackground && now.getTime() - session.lastActiveAt.getTime() > ACTIVITY_TOUCH_MS;
+    const { sessionTimeout } = await loadSettings();
+    const timeoutMs = sessionTimeout * 60 * 1000;
+    const shouldRenew = !isBackground && expiresAt.getTime() - now.getTime() < timeoutMs / 2;
+    if (shouldRenew || staleActivity) {
+      if (shouldRenew) expiresAt = new Date(now.getTime() + timeoutMs);
+      await prisma.session.update({
+        where: { id: session.id },
+        data: { lastActiveAt: now, expiresAt },
+      });
+    }
+    res.setHeader('X-Session-Expires-At', expiresAt.toISOString());
+    res.setHeader('X-Session-Timeout', String(sessionTimeout));
+
     req.user = {
       userId: decoded.userId,
       email: decoded.email,
       role: decoded.role,
     };
+    req.sessionId = session.id;
 
     next();
   } catch (error) {

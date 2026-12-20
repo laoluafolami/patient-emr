@@ -10,6 +10,9 @@ import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
 import { loadSettings, LOCKOUT_MINUTES } from '../utils/settings';
 
+// Devices that can be signed in to one account at the same time.
+const MAX_SESSIONS = 5;
+
 /**
  * POST /api/auth/login
  * Authenticate user with email and password
@@ -127,8 +130,24 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       }
     }
 
-    // Invalidate any existing sessions for this user (single session enforcement)
-    await prisma.session.deleteMany({ where: { userId: user.id } });
+    // Sessions are per device: a new sign-in does not kick out other active devices, so the
+    // user can review and revoke them from Security. Expired rows are cleaned up here, and
+    // only the MAX_SESSIONS most recent devices are kept.
+    const now = new Date();
+    const activeSessions = await prisma.session.findMany({
+      where: { userId: user.id, expiresAt: { gt: now } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, createdAt: true, lastActiveAt: true, ipAddress: true, userAgent: true },
+    });
+    const latest = activeSessions[0];
+    const lastLogin = latest
+      ? { at: latest.lastActiveAt, ipAddress: latest.ipAddress, userAgent: latest.userAgent }
+      : null;
+    await prisma.session.deleteMany({ where: { userId: user.id, expiresAt: { lte: now } } });
+    const stale = activeSessions.slice(MAX_SESSIONS - 1);
+    if (stale.length > 0) {
+      await prisma.session.deleteMany({ where: { id: { in: stale.map((s) => s.id) } } });
+    }
     if (user.failedLoginAttempts !== 0 || user.lockedUntil) {
       await prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: 0, lockedUntil: null } });
     }
@@ -162,6 +181,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       data: {
         token,
         expiresAt,
+        lastLogin,
         user: {
           id: user.id,
           email: user.email,

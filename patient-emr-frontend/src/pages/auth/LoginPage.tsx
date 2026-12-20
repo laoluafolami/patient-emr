@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
+import { SESSION_NOTICE_KEY } from '../../services/apiClient';
 
 // Password visibility icon
 const EyeIcon = ({ open }: { open: boolean }) =>
@@ -52,6 +53,18 @@ export const LoginPage: React.FC = () => {
       default: navigate('/dashboard');
     }
   };
+
+  // Explain why the user was sent back here after an idle timeout or revoked session.
+  useEffect(() => {
+    try {
+      const notice = sessionStorage.getItem(SESSION_NOTICE_KEY);
+      if (notice === 'expired') setError('Your session ended after a period of inactivity. Sign in again to continue.');
+      else if (notice === 'revoked') setError('This session was signed out from another device. Sign in again to continue.');
+      if (notice) sessionStorage.removeItem(SESSION_NOTICE_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   // Redirect if already authenticated
   useEffect(() => {

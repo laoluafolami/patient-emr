@@ -21,11 +21,29 @@ export interface AuthUserPayload {
   mfaEnabled?: boolean;
 }
 
+export interface LastLoginInfo {
+  /** Last activity time of the previous active session (ISO). */
+  at: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+}
+
 export interface LoginSuccessData {
   mfaRequired?: false;
   token: string;
   expiresAt: string;
+  lastLogin?: LastLoginInfo | null;
   user: AuthUserPayload;
+}
+
+export interface ActiveSession {
+  id: string;
+  createdAt: string;
+  lastActiveAt: string;
+  expiresAt: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  current: boolean;
 }
 
 export interface MfaChallengeData {
@@ -139,6 +157,23 @@ export const authService = {
       code: string
     ): Promise<{ success: boolean; message: string; data: { recoveryCodes: string[] } }> => {
       const response = await apiClient.post('/auth/mfa/recovery-codes', { password, code });
+      return response.data;
+    },
+  },
+
+  sessions: {
+    list: async (): Promise<{ success: boolean; data: { sessions: ActiveSession[] } }> => {
+      const response = await apiClient.get('/auth/sessions');
+      return response.data;
+    },
+
+    revoke: async (id: string): Promise<{ success: boolean; message: string; data: { current: boolean } }> => {
+      const response = await apiClient.delete(`/auth/sessions/${id}`);
+      return response.data;
+    },
+
+    revokeOthers: async (): Promise<{ success: boolean; message: string; data: { revoked: number } }> => {
+      const response = await apiClient.delete('/auth/sessions/others');
       return response.data;
     },
   },

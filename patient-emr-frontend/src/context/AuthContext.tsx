@@ -1,8 +1,10 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { authService, isMfaChallenge, User } from '../services/authService';
-import { TOKEN_KEY } from '../services/apiClient';
+import { TOKEN_KEY, SESSION_EXPIRES_KEY } from '../services/apiClient';
 
 const USER_KEY = 'emr_user';
+const LAST_LOGIN_KEY = 'emr_last_login';
+const LAST_LOGIN_DISMISSED_KEY = 'emr_last_login_dismissed';
 
 export interface SecondFactor {
   challengeToken: string;
@@ -72,10 +74,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isMfaChallenge(response.data)) {
       return { mfaRequired: true, challengeToken: response.data.challengeToken };
     }
-    const { token, user: userData } = response.data;
+    const { token, user: userData, expiresAt, lastLogin } = response.data;
 
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(USER_KEY, JSON.stringify(userData));
+    // Remember which device signed in previously so the portal can show the "last sign-in" notice once.
+    try {
+      sessionStorage.setItem(SESSION_EXPIRES_KEY, expiresAt);
+      sessionStorage.removeItem(LAST_LOGIN_DISMISSED_KEY);
+      if (lastLogin) sessionStorage.setItem(LAST_LOGIN_KEY, JSON.stringify(lastLogin));
+      else sessionStorage.removeItem(LAST_LOGIN_KEY);
+    } catch {
+      // Session storage unavailable — the notice and countdown simply do not persist across reloads.
+    }
     setUser(userData);
     return { mfaRequired: false };
   }, []);

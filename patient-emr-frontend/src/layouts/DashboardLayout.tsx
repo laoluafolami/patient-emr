@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Logo } from '../components/Logo';
+import { SessionNotice, SessionExpiryModal } from '../components/SessionGuard';
 import { messageService, appointmentService, visitService, labOrderService, Message } from '../services/emrService';
 
 /* ─────────────────────────────────────────────────────────────
@@ -700,6 +701,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
         />
         <main className="flex-1 overflow-y-auto">
           <div className="p-4 lg:p-6 max-w-[1600px] mx-auto">
+            <SessionNotice role={role} />
             {reduceMotion ? (
               children
             ) : (
@@ -718,6 +720,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
           </div>
         </main>
       </div>
+      <SessionExpiryModal />
     </div>
   );
 };

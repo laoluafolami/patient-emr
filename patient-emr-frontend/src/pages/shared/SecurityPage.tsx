@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { authService, MfaSetupData, MfaStatus } from '../../services/authService';
+import { authService, ActiveSession, MfaSetupData, MfaStatus } from '../../services/authService';
 import { useAuth } from '../../context/AuthContext';
+import { formatIp, parseUserAgent, timeAgo } from '../../utils/device';
 
 const roleGradients: Record<string, string> = {
   PATIENT: 'from-blue-500 to-cyan-400',
@@ -19,8 +20,19 @@ const inputClass =
 
 type Stage = 'idle' | 'setup' | 'codes' | 'action';
 
+const DeviceIcon: React.FC<{ mobile: boolean; className?: string }> = ({ mobile, className = 'w-5 h-5' }) =>
+  mobile ? (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+    </svg>
+  ) : (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+    </svg>
+  );
+
 export const SecurityPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const [status, setStatus] = useState<MfaStatus | null>(null);
   const [stage, setStage] = useState<Stage>('idle');
   const [setupData, setSetupData] = useState<MfaSetupData | null>(null);
@@ -33,6 +45,9 @@ export const SecurityPage: React.FC = () => {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState('');
+  const [sessions, setSessions] = useState<ActiveSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionBusy, setSessionBusy] = useState('');
 
   const gradient = roleGradients[user?.role || 'PATIENT'];
 
@@ -45,11 +60,61 @@ export const SecurityPage: React.FC = () => {
     }
   }, []);
 
+  const loadSessions = useCallback(async () => {
+    try {
+      const res = await authService.sessions.list();
+      setSessions(res.data.sessions);
+    } catch {
+      // Leave the last known list in place; the section shows its own empty state.
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadStatus();
-  }, [loadStatus]);
+    loadSessions();
+  }, [loadStatus, loadSessions]);
 
   const errMsg = (e: any, fallback: string) => e?.response?.data?.message || fallback;
+
+  const revokeOne = async (session: ActiveSession) => {
+    setSessionBusy(session.id);
+    setError('');
+    setNotice('');
+    try {
+      const res = await authService.sessions.revoke(session.id);
+      if (res.data.current) {
+        // Signing out this very device: no explanation message needed on the login page.
+        await logout();
+        return;
+      }
+      setNotice(res.message || 'Session signed out.');
+      await loadSessions();
+    } catch (e: any) {
+      setError(errMsg(e, 'Could not sign out that session. Please try again.'));
+      await loadSessions();
+    } finally {
+      setSessionBusy('');
+    }
+  };
+
+  const revokeOthers = async () => {
+    setSessionBusy('others');
+    setError('');
+    setNotice('');
+    try {
+      const res = await authService.sessions.revokeOthers();
+      setNotice(res.message || 'Other sessions signed out.');
+      await loadSessions();
+    } catch (e: any) {
+      setError(errMsg(e, 'Could not sign out the other sessions. Please try again.'));
+    } finally {
+      setSessionBusy('');
+    }
+  };
+
+  const otherSessions = sessions.filter((s) => !s.current);
 
   const reset = () => {
     setStage('idle');
@@ -508,6 +573,123 @@ export const SecurityPage: React.FC = () => {
           </motion.form>
         )}
       </AnimatePresence>
+
+      {/* Active devices */}
+      <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 p-6">
+        <div className="flex flex-col sm:flex-row sm:items-start gap-4">
+          <div className={`w-12 h-12 rounded-2xl flex items-center justify-center flex-shrink-0 text-white shadow-elevation-2 bg-gradient-to-br ${gradient}`}>
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-base font-semibold text-neutral-900 dark:text-white">Active devices</h2>
+              {!sessionsLoading && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  {sessions.length} active
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+              Every browser signed in to {user?.email || 'your account'}. If you see a device you do not recognise, sign it out and change your password.
+            </p>
+          </div>
+          {otherSessions.length > 0 && (
+            <button
+              type="button"
+              onClick={revokeOthers}
+              disabled={sessionBusy !== ''}
+              className="px-4 py-2.5 rounded-xl text-sm font-semibold text-error-600 dark:text-error-400 bg-error-50 dark:bg-error-950/30 hover:bg-error-100 dark:hover:bg-error-950/50 disabled:opacity-50 transition-all flex items-center gap-2 flex-shrink-0"
+            >
+              {sessionBusy === 'others' && (
+                <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                </svg>
+              )}
+              Sign out other devices
+            </button>
+          )}
+        </div>
+
+        <div className="mt-5 space-y-2">
+          {sessionsLoading ? (
+            <div className="space-y-2">
+              {[0, 1].map((i) => (
+                <div key={i} className="h-16 rounded-xl bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
+              ))}
+            </div>
+          ) : sessions.length === 0 ? (
+            <p className="text-sm text-neutral-500 dark:text-neutral-400 py-4 text-center">No active devices found.</p>
+          ) : (
+            <AnimatePresence initial={false}>
+              {sessions.map((s, i) => {
+                const device = parseUserAgent(s.userAgent);
+                const busy = sessionBusy === s.id;
+                return (
+                  <motion.div
+                    key={s.id}
+                    layout
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, x: -24, height: 0, marginTop: 0 }}
+                    transition={{ duration: 0.25, delay: i < 6 ? i * 0.03 : 0 }}
+                    className={`flex items-center gap-3 rounded-xl border p-3.5 ${
+                      s.current
+                        ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/20'
+                        : 'border-neutral-100 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-800/30'
+                    }`}
+                  >
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                        s.current
+                          ? 'bg-gradient-to-br from-emerald-500 to-teal-400 text-white shadow-elevation-1'
+                          : 'bg-white dark:bg-neutral-800 text-neutral-500 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-700'
+                      }`}
+                    >
+                      <DeviceIcon mobile={device.mobile} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-semibold text-neutral-900 dark:text-white truncate">{device.label}</p>
+                        {s.current && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">
+                            This device
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">
+                        {formatIp(s.ipAddress)} · Signed in {timeAgo(s.createdAt)} · Last active {timeAgo(s.lastActiveAt)}
+                      </p>
+                    </div>
+                    {!s.current && (
+                      <button
+                        type="button"
+                        onClick={() => revokeOne(s)}
+                        disabled={sessionBusy !== ''}
+                        className="px-3 py-2 rounded-xl text-xs font-semibold text-error-600 dark:text-error-400 bg-white dark:bg-neutral-800 border border-error-200 dark:border-error-800/60 hover:bg-error-50 dark:hover:bg-error-950/30 disabled:opacity-50 transition-all flex-shrink-0 flex items-center gap-1.5"
+                      >
+                        {busy && (
+                          <svg className="animate-spin w-3.5 h-3.5" fill="none" viewBox="0 0 24 24">
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                          </svg>
+                        )}
+                        Sign out
+                      </button>
+                    )}
+                  </motion.div>
+                );
+              })}
+            </AnimatePresence>
+          )}
+        </div>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-4">
+          Up to 5 devices can stay signed in at once. For patient privacy, an idle session ends automatically, while an active one stays open.
+        </p>
+      </div>
 
       {/* Guidance */}
       <div className="bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800/40 rounded-xl p-4">

@@ -14,6 +14,7 @@ import {
   regenerateRecoveryCodes,
   getMfaStatus,
 } from '../controllers/mfaController';
+import { listSessions, revokeSession, revokeOtherSessions } from '../controllers/sessionController';
 import { authenticate } from '../middleware/auth';
 
 const router = Router();
@@ -27,6 +28,11 @@ router.post('/reset-password', resetPassword);
 router.post('/logout', authenticate, logout);
 router.get('/me', authenticate, getMe);
 router.post('/change-password', authenticate, changePassword);
+
+// Session controls (the signed-in user's own devices)
+router.get('/sessions', authenticate, listSessions);
+router.delete('/sessions/others', authenticate, revokeOtherSessions);
+router.delete('/sessions/:id', authenticate, revokeSession);
 
 // Two-factor authentication (signed-in user managing their own account)
 router.get('/mfa/status', authenticate, getMfaStatus);

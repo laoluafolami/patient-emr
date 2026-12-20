@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import { randomUUID } from 'crypto';
 import { UserRole } from '@prisma/client';
 import { JwtPayload } from '../types';
 
@@ -10,7 +11,9 @@ const REFRESH_EXPIRATION = '7d';
  * Generate an access JWT token
  */
 export const generateToken = (payload: Omit<JwtPayload, 'iat' | 'exp'>): string => {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRATION } as jwt.SignOptions);
+  // jti keeps every session token unique: without it, two sign-ins in the same second
+  // produce identical JWTs and the second Session row collides on the unique token column.
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRATION, jwtid: randomUUID() } as jwt.SignOptions);
 };
 
 /**
