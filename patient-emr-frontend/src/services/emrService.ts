@@ -51,6 +51,11 @@ export interface Appointment {
   patient?: UserBrief;
   doctor?: AppointmentDoctor;
   consultation?: { id: string; status?: string } | null;
+  rescheduledAt?: string | null;
+  rescheduleCount?: number;
+  cancelledAt?: string | null;
+  cancelledById?: string | null;
+  cancelReason?: string | null;
   createdAt?: string;
 }
 
@@ -58,6 +63,44 @@ export interface TimeSlot {
   label: string;
   scheduledAt: string;
   available: boolean;
+  reason?: 'leave' | 'day-full' | 'booked' | 'past';
+}
+
+export interface SlotDay {
+  doctorId: string;
+  date: string;
+  dayStart: string;
+  dayEnd: string;
+  leave: { id: string; reason?: string | null } | null;
+  slots: TimeSlot[];
+}
+
+export interface DoctorLeave {
+  id: string;
+  doctorId: string;
+  startDate: string;
+  endDate: string;
+  reason?: string | null;
+  cancelledAt?: string | null;
+  createdAt?: string;
+  doctor?: { id: string; firstName: string; lastName: string; doctorProfile?: { specialization?: string | null } | null };
+}
+
+export type WaitlistStatus = 'WAITING' | 'OFFERED' | 'BOOKED' | 'CANCELLED';
+
+export interface WaitlistEntry {
+  id: string;
+  patientId: string;
+  doctorId?: string | null;
+  preferredDate?: string | null;
+  reason?: string | null;
+  status: WaitlistStatus;
+  offeredAt?: string | null;
+  appointmentId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  patient?: { id: string; firstName: string; lastName: string; phone?: string | null };
+  doctor?: { id: string; firstName: string; lastName: string; doctorProfile?: { specialization?: string | null } | null } | null;
 }
 
 export interface VitalSign {
@@ -372,13 +415,33 @@ export const appointmentService = {
     (await apiClient.get<{ success: boolean; data: Appointment[] }>('/appointments', { params })).data.data,
   doctors: async () =>
     (await apiClient.get<{ success: boolean; data: AppointmentDoctor[] }>('/appointments/doctors/available')).data.data,
-  slots: async (doctorId: string, date: string) =>
-    (await apiClient.get<{ success: boolean; data: { slots: TimeSlot[] } }>('/appointments/slots', { params: { doctorId, date } })).data.data.slots,
-  create: async (payload: { doctorId: string; scheduledAt: string; duration?: number; reason?: string; notes?: string }) =>
-    (await apiClient.post('/appointments', payload)).data,
-  update: async (id: string, payload: Partial<{ scheduledAt: string; duration: number; status: string; reason: string; notes: string }>) =>
+  slots: async (doctorId: string, date: string, excludeId?: string) =>
+    (await apiClient.get<{ success: boolean; data: SlotDay }>('/appointments/slots', { params: { doctorId, date, ...(excludeId ? { excludeId } : {}) } })).data.data,
+  create: async (payload: { doctorId: string; scheduledAt: string; duration?: number; reason?: string; notes?: string; patientId?: string }) =>
+    (await apiClient.post<{ success: boolean; message?: string; data: Appointment }>('/appointments', payload)).data,
+  update: async (id: string, payload: Partial<{ duration: number; status: string; reason: string; notes: string }>) =>
     (await apiClient.patch(`/appointments/${id}`, payload)).data,
-  cancel: async (id: string) => (await apiClient.delete(`/appointments/${id}`)).data,
+  reschedule: async (id: string, payload: { scheduledAt: string; doctorId?: string; reason?: string }) =>
+    (await apiClient.post<{ success: boolean; message?: string; data: Appointment }>(`/appointments/${id}/reschedule`, payload)).data,
+  cancel: async (id: string, reason?: string) =>
+    (await apiClient.delete<{ success: boolean; message?: string; data?: { appointment: Appointment; offered: WaitlistEntry[] } }>(`/appointments/${id}`, { data: reason ? { reason } : undefined })).data,
+};
+
+export const schedulingService = {
+  leaves: async (doctorId?: string) =>
+    (await apiClient.get<{ success: boolean; data: DoctorLeave[] }>('/scheduling/leaves', { params: doctorId ? { doctorId } : {} })).data.data,
+  createLeave: async (payload: { doctorId?: string; startDate: string; endDate?: string; reason?: string; replaceConflicts?: boolean }) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { leave: DoctorLeave; cancelledAppointments: number; offered: WaitlistEntry[] } }>('/scheduling/leaves', payload)).data,
+  cancelLeave: async (id: string) =>
+    (await apiClient.delete<{ success: boolean; message: string }>(`/scheduling/leaves/${id}`)).data,
+  waitlist: async (params?: { status?: string; doctorId?: string }) =>
+    (await apiClient.get<{ success: boolean; data: WaitlistEntry[] }>('/scheduling/waitlist', { params })).data.data,
+  joinWaitlist: async (payload: { patientId?: string; doctorId?: string | null; preferredDate?: string | null; reason?: string }) =>
+    (await apiClient.post<{ success: boolean; message: string; data: WaitlistEntry }>('/scheduling/waitlist', payload)).data,
+  leaveWaitlist: async (id: string) =>
+    (await apiClient.delete<{ success: boolean; message: string }>(`/scheduling/waitlist/${id}`)).data,
+  bookWaitlist: async (id: string, payload: { scheduledAt: string; doctorId?: string; reason?: string }) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { appointment: Appointment; entry: WaitlistEntry } }>(`/scheduling/waitlist/${id}/book`, payload)).data,
 };
 
 export const vitalService = {

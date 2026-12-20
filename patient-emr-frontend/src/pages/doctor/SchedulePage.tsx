@@ -12,12 +12,20 @@ import {
   motion,
   staggerContainer,
 } from '../../components/motion';
+import { BookingModal } from '../../components/scheduling/BookingModal';
+import { LeaveDialog } from '../../components/scheduling/LeaveDialog';
+import { WaitlistPanel } from '../../components/scheduling/WaitlistPanel';
 import { useApi } from '../../hooks/useApi';
 import {
   appointmentService,
   apiMessage,
+  DoctorLeave,
+  formatDate,
   fullName,
   Appointment,
+  AppointmentDoctor,
+  schedulingService,
+  WaitlistEntry,
 } from '../../services/emrService';
 
 const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -60,6 +68,12 @@ export const SchedulePage: React.FC = () => {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const { data, loading, error, reload } = useApi<Appointment[]>(() => appointmentService.list({ limit: 200 }), []);
+  const { data: leaves, reload: reloadLeaves } = useApi<DoctorLeave[]>(() => schedulingService.leaves(), []);
+  const { data: waitlist, loading: waitlistLoading, reload: reloadWaitlist } = useApi<WaitlistEntry[]>(() => schedulingService.waitlist(), []);
+  const { data: doctorsData } = useApi<AppointmentDoctor[]>(() => appointmentService.doctors(), []);
+  const [showLeave, setShowLeave] = useState(false);
+  const [leaveBusyId, setLeaveBusyId] = useState<string | null>(null);
+  const [waitlistBooking, setWaitlistBooking] = useState<WaitlistEntry | null>(null);
 
   const today = useMemo(() => new Date(), []);
   const weekStart = useMemo(() => startOfWeek(today), [today]);
@@ -98,6 +112,19 @@ export const SchedulePage: React.FC = () => {
       toastError(apiMessage(err, 'Failed to update appointment status.'));
     } finally {
       setUpdatingId(null);
+    }
+  };
+
+  const handleCancelLeave = async (leave: DoctorLeave) => {
+    setLeaveBusyId(leave.id);
+    try {
+      await schedulingService.cancelLeave(leave.id);
+      success('Time off cancelled — those days are open for booking again.');
+      await reloadLeaves();
+    } catch (err) {
+      toastError(apiMessage(err, 'Could not cancel time off.'));
+    } finally {
+      setLeaveBusyId(null);
     }
   };
 
@@ -259,6 +286,97 @@ export const SchedulePage: React.FC = () => {
             </motion.div>
           )}
         </AnimatePresence>
+
+
+        {/* Time off + waitlist */}
+        <div className="grid lg:grid-cols-2 gap-4">
+          <motion.section
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 p-5"
+          >
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div>
+                <h2 className="font-bold text-neutral-900 dark:text-white flex items-center gap-2"><span>🌴</span> Time off</h2>
+                <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">Block dates so patients can&apos;t book you.</p>
+              </div>
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.97 }}
+                onClick={() => setShowLeave(true)}
+                className="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-purple-500 to-indigo-500 shadow-elevation-1 flex-shrink-0"
+              >
+                Record time off
+              </motion.button>
+            </div>
+            {(leaves || []).length === 0 ? (
+              <p className="text-sm text-neutral-500 dark:text-neutral-400">No upcoming time off.</p>
+            ) : (
+              <ul className="space-y-2">
+                {(leaves || []).map((leave) => (
+                  <motion.li
+                    key={leave.id}
+                    layout
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-purple-100 dark:border-purple-900/40 bg-purple-50/50 dark:bg-purple-950/10"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">
+                        {formatDate(leave.startDate)}{leave.endDate && formatDate(leave.endDate) !== formatDate(leave.startDate) ? ` – ${formatDate(leave.endDate)}` : ''}
+                      </p>
+                      {leave.reason && <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">{leave.reason}</p>}
+                    </div>
+                    <button
+                      disabled={leaveBusyId === leave.id}
+                      onClick={() => handleCancelLeave(leave)}
+                      className="px-3 py-1.5 rounded-xl text-xs font-semibold text-error-600 dark:text-error-400 bg-error-50 dark:bg-error-950/20 hover:bg-error-100 dark:hover:bg-error-950/40 disabled:opacity-50 transition-colors flex-shrink-0"
+                    >
+                      {leaveBusyId === leave.id ? 'Cancelling…' : 'Cancel leave'}
+                    </button>
+                  </motion.li>
+                ))}
+              </ul>
+            )}
+          </motion.section>
+
+          <motion.section
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.05 }}
+            className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 p-5"
+          >
+            <div className="mb-4">
+              <h2 className="font-bold text-neutral-900 dark:text-white flex items-center gap-2"><span>🎟️</span> Waitlist requests</h2>
+              <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">Patients waiting for a slot with you or any doctor. Offered entries have a freed slot ready to book.</p>
+            </div>
+            <WaitlistPanel
+              entries={waitlist || []}
+              loading={waitlistLoading && !waitlist}
+              showPatient
+              onBook={(entry) => setWaitlistBooking(entry)}
+            />
+          </motion.section>
+        </div>
+
+        <LeaveDialog
+          open={showLeave}
+          onClose={() => setShowLeave(false)}
+          onDone={async (message) => {
+            setShowLeave(false);
+            success(message);
+            await Promise.all([reloadLeaves(), reload(), reloadWaitlist()]);
+          }}
+        />
+
+        <BookingModal
+          open={waitlistBooking !== null}
+          mode="waitlist"
+          doctors={doctorsData || []}
+          entry={waitlistBooking}
+          onClose={() => setWaitlistBooking(null)}
+          onDone={() => { void reloadWaitlist(); void reload(); }}
+        />
 
         <ToastContainer toasts={toasts} onClose={removeToast} />
       </div>

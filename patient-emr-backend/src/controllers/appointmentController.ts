@@ -2,7 +2,30 @@ import { Request, Response, NextFunction } from 'express';
 import prisma from '../lib/prisma';
 import { ApiError } from '../middleware/errorHandler';
 import { AppointmentStatus } from '@prisma/client';
-import { loadSettings } from '../utils/settings';
+import { logActivity } from '../middleware/activityLogger';
+import { assertSlotBookable, listSlots, offerWaitlistForDoctor } from '../utils/scheduling';
+
+const appointmentInclude = {
+  patient: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } },
+  doctor: {
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      doctorProfile: { select: { specialization: true, department: true } },
+    },
+  },
+} as const;
+
+const ALLOWED_TRANSITIONS: Record<AppointmentStatus, AppointmentStatus[]> = {
+  SCHEDULED: ['CONFIRMED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  CONFIRMED: ['CHECKED_IN', 'CANCELLED', 'NO_SHOW'],
+  CHECKED_IN: ['COMPLETED'],
+  COMPLETED: [],
+  CANCELLED: [],
+  NO_SHOW: ['SCHEDULED'],
+};
 
 /**
  * POST /api/appointments
@@ -11,89 +34,52 @@ import { loadSettings } from '../utils/settings';
 export const createAppointment = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { doctorId, scheduledAt, duration, reason, notes } = req.body;
-    const patientId = req.user!.userId;
+    const role = req.user!.role;
 
-    // Validate required fields
+    // Patients book for themselves; reception/admin can book on behalf of a patient.
+    const patientId = role === 'PATIENT' ? req.user!.userId : req.body.patientId ? String(req.body.patientId) : '';
+    if (!['PATIENT', 'FRONT_DESK', 'ADMIN'].includes(role)) {
+      throw new ApiError(403, 'Only patients, front desk or an admin can book appointments.');
+    }
+    if (!patientId) throw new ApiError(400, 'A patient is required to book an appointment.');
     if (!doctorId || !scheduledAt) {
       throw new ApiError(400, 'Doctor ID and scheduled time are required');
     }
 
-    // Check if doctor exists and has doctor role
-    const doctor = await prisma.user.findUnique({
-      where: { id: doctorId },
-      include: { doctorProfile: true },
+    const [doctor, patient] = await Promise.all([
+      prisma.user.findFirst({ where: { id: String(doctorId), role: 'DOCTOR', status: 'ACTIVE' } }),
+      prisma.user.findFirst({ where: { id: patientId, role: 'PATIENT' }, include: { patientProfile: true } }),
+    ]);
+    if (!doctor) throw new ApiError(404, 'Doctor not found');
+    if (!patient || !patient.patientProfile) throw new ApiError(404, 'Patient not found');
+    if (patient.status !== 'ACTIVE') throw new ApiError(409, 'This patient account is not active.');
+
+    const { scheduled, duration: slotDuration } = await assertSlotBookable({
+      doctorId: doctor.id,
+      patientId: patient.id,
+      scheduledAt: new Date(scheduledAt),
+      duration: typeof duration === 'number' ? duration : undefined,
     });
 
-    if (!doctor || doctor.role !== 'DOCTOR') {
-      throw new ApiError(404, 'Doctor not found');
-    }
-
-    // Check if patient exists
-    const patient = await prisma.user.findUnique({
-      where: { id: patientId },
-      include: { patientProfile: true },
-    });
-
-    if (!patient || patient.role !== 'PATIENT') {
-      throw new ApiError(404, 'Patient not found');
-    }
-
-    // Clinic booking rules configured in Admin Settings.
-    const { appointmentDuration, maxPerDay, advanceBookingDays } = await loadSettings();
-    const scheduled = new Date(scheduledAt);
-    if (Number.isNaN(scheduled.getTime())) {
-      throw new ApiError(400, 'Invalid scheduled time');
-    }
-    if (scheduled.getTime() > Date.now() + advanceBookingDays * 86400000) {
-      throw new ApiError(400, `Appointments can only be booked up to ${advanceBookingDays} days ahead.`);
-    }
-    const dayStart = new Date(scheduled);
-    dayStart.setHours(0, 0, 0, 0);
-    const dayEnd = new Date(scheduled);
-    dayEnd.setHours(23, 59, 59, 999);
-    const bookedThatDay = await prisma.appointment.count({
-      where: { doctorId, status: { not: 'CANCELLED' }, scheduledAt: { gte: dayStart, lte: dayEnd } },
-    });
-    if (bookedThatDay >= maxPerDay) {
-      throw new ApiError(409, `This doctor is fully booked on that day (limit ${maxPerDay} appointments).`);
-    }
-
-    // Create appointment
     const appointment = await prisma.appointment.create({
       data: {
-        patientId,
-        doctorId,
+        patientId: patient.id,
+        doctorId: doctor.id,
         scheduledAt: scheduled,
-        duration: duration || appointmentDuration,
-        reason,
-        notes,
+        duration: slotDuration,
+        reason: reason ? String(reason).trim().slice(0, 500) : undefined,
+        notes: notes ? String(notes).trim().slice(0, 1000) : undefined,
         status: AppointmentStatus.SCHEDULED,
       },
-      include: {
-        patient: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            email: true,
-          },
-        },
-        doctor: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            email: true,
-            doctorProfile: {
-              select: {
-                specialization: true,
-                department: true,
-              },
-            },
-          },
-        },
-      },
+      include: appointmentInclude,
     });
+
+    await logActivity(req.user!.userId, 'APPOINTMENT_BOOKED', 'appointments', appointment.id, {
+      patientId: patient.id,
+      doctorId: doctor.id,
+      scheduledAt: scheduled.toISOString(),
+      bookedByRole: role,
+    }, req);
 
     res.status(201).json({
       success: true,
@@ -272,23 +258,30 @@ export const updateAppointment = async (req: Request, res: Response, next: NextF
       throw new ApiError(400, 'Invalid appointment status');
     }
 
+    if (userRole === 'PATIENT' || userRole === 'LAB_TECHNICIAN') {
+      throw new ApiError(403, 'Use reschedule or cancel to change your appointment.');
+    }
     const canUpdate =
       userRole === 'ADMIN' ||
       userRole === 'NURSE' ||
       userRole === 'FRONT_DESK' ||
-      appointment.patientId === userId ||
       appointment.doctorId === userId;
-
     if (!canUpdate) {
       throw new ApiError(403, 'You do not have permission to update this appointment');
+    }
+    if (scheduledAt !== undefined || duration !== undefined) {
+      throw new ApiError(400, 'Use the reschedule endpoint to move an appointment.');
+    }
+    if (status && status !== appointment.status && !ALLOWED_TRANSITIONS[appointment.status].includes(status)) {
+      throw new ApiError(409, `An appointment that is ${appointment.status.toLowerCase().replace(/_/g, ' ')} cannot be marked ${String(status).toLowerCase().replace(/_/g, ' ')}.`);
     }
 
     const updatedAppointment = await prisma.appointment.update({
       where: { id },
       data: {
-        ...(scheduledAt && { scheduledAt: new Date(scheduledAt) }),
-        ...(duration && { duration }),
         ...(status && { status }),
+        ...(status === 'CANCELLED' && { cancelledAt: new Date(), cancelledById: userId }),
+        ...(status && status !== 'CANCELLED' && { cancelledAt: null, cancelledById: null, cancelReason: null }),
         ...(reason !== undefined && { reason }),
         ...(notes !== undefined && { notes }),
       },
@@ -318,10 +311,19 @@ export const updateAppointment = async (req: Request, res: Response, next: NextF
       },
     });
 
+    await logActivity(userId, 'APPOINTMENT_UPDATED', 'appointments', id, {
+      from: appointment.status,
+      to: updatedAppointment.status,
+    }, req);
+
+    const offered = updatedAppointment.status === 'CANCELLED' && appointment.status !== 'CANCELLED'
+      ? await offerWaitlistForDoctor(updatedAppointment.doctorId)
+      : [];
+
     res.json({
       success: true,
       message: 'Appointment updated successfully',
-      data: updatedAppointment,
+      data: { ...updatedAppointment, offered },
     });
   } catch (error) {
     next(error);
@@ -337,36 +339,122 @@ export const deleteAppointment = async (req: Request, res: Response, next: NextF
     const { id } = req.params;
     const userId = req.user!.userId;
     const userRole = req.user!.role;
+    const cancelReason = req.body?.reason ? String(req.body.reason).trim().slice(0, 300) : null;
 
-    const appointment = await prisma.appointment.findUnique({
-      where: { id },
-    });
+    const appointment = await prisma.appointment.findUnique({ where: { id } });
+    if (!appointment) throw new ApiError(404, 'Appointment not found');
 
-    if (!appointment) {
-      throw new ApiError(404, 'Appointment not found');
-    }
-
-    // Check authorization
     const canDelete =
       userRole === 'ADMIN' ||
       userRole === 'FRONT_DESK' ||
       appointment.patientId === userId ||
       appointment.doctorId === userId;
+    if (!canDelete) throw new ApiError(403, 'You do not have permission to cancel this appointment');
 
-    if (!canDelete) {
-      throw new ApiError(403, 'You do not have permission to cancel this appointment');
+    if (appointment.status === 'CANCELLED') {
+      res.json({ success: true, message: 'Appointment is already cancelled.', data: { offered: [] } });
+      return;
+    }
+    if (appointment.status === 'COMPLETED' || appointment.status === 'CHECKED_IN') {
+      throw new ApiError(409, `An appointment that is ${appointment.status.toLowerCase().replace('_', ' ')} cannot be cancelled.`);
     }
 
-    // Instead of deleting, mark as cancelled
-    await prisma.appointment.update({
+    const defaultReason = userRole === 'PATIENT' ? 'Cancelled by patient' : userRole === 'DOCTOR' ? 'Cancelled by doctor' : 'Cancelled by front desk';
+    const cancelled = await prisma.appointment.update({
       where: { id },
-      data: { status: AppointmentStatus.CANCELLED },
+      data: {
+        status: AppointmentStatus.CANCELLED,
+        cancelledAt: new Date(),
+        cancelledById: userId,
+        cancelReason: cancelReason || defaultReason,
+      },
     });
+
+    await logActivity(userId, 'APPOINTMENT_CANCELLED', 'appointments', id, {
+      patientId: appointment.patientId,
+      doctorId: appointment.doctorId,
+      scheduledAt: appointment.scheduledAt.toISOString(),
+      reason: cancelled.cancelReason,
+      cancelledByRole: userRole,
+    }, req);
+
+    const offered = await offerWaitlistForDoctor(appointment.doctorId);
 
     res.json({
       success: true,
       message: 'Appointment cancelled successfully',
+      data: { appointment: cancelled, offered },
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/appointments/:id/reschedule
+ * Move an appointment to a new time (and optionally another doctor). Validates the new slot like a fresh booking.
+ */
+export const rescheduleAppointment = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const userId = req.user!.userId;
+    const userRole = req.user!.role;
+    const { scheduledAt, doctorId, duration, reason } = req.body;
+
+    if (!scheduledAt) throw new ApiError(400, 'A new scheduled time is required.');
+    const appointment = await prisma.appointment.findUnique({ where: { id } });
+    if (!appointment) throw new ApiError(404, 'Appointment not found');
+
+    const isPatient = userRole === 'PATIENT' && appointment.patientId === userId;
+    const isDoctor = userRole === 'DOCTOR' && appointment.doctorId === userId;
+    const isStaff = ['ADMIN', 'FRONT_DESK'].includes(userRole);
+    if (!isPatient && !isDoctor && !isStaff) {
+      throw new ApiError(403, 'You do not have permission to reschedule this appointment');
+    }
+    if (!['SCHEDULED', 'CONFIRMED'].includes(appointment.status)) {
+      throw new ApiError(409, `An appointment that is ${appointment.status.toLowerCase().replace('_', ' ')} cannot be rescheduled.`);
+    }
+    const targetDoctorId = doctorId && String(doctorId) !== appointment.doctorId ? String(doctorId) : appointment.doctorId;
+    if (targetDoctorId !== appointment.doctorId && !isStaff) {
+      throw new ApiError(403, 'Only front desk or an admin can move an appointment to a different doctor.');
+    }
+    if (targetDoctorId !== appointment.doctorId) {
+      const doctor = await prisma.user.findFirst({ where: { id: targetDoctorId, role: 'DOCTOR', status: 'ACTIVE' } });
+      if (!doctor) throw new ApiError(404, 'Doctor not found');
+    }
+
+    const { scheduled, duration: newDuration } = await assertSlotBookable({
+      doctorId: targetDoctorId,
+      patientId: appointment.patientId,
+      scheduledAt: new Date(scheduledAt),
+      duration: typeof duration === 'number' ? duration : isStaff ? appointment.duration : undefined,
+      excludeAppointmentId: appointment.id,
+    });
+
+    const updated = await prisma.appointment.update({
+      where: { id },
+      data: {
+        doctorId: targetDoctorId,
+        scheduledAt: scheduled,
+        duration: newDuration,
+        status: AppointmentStatus.SCHEDULED,
+        rescheduledAt: new Date(),
+        rescheduleCount: { increment: 1 },
+        ...(reason !== undefined ? { reason: reason ? String(reason).trim().slice(0, 500) : null } : {}),
+      },
+      include: appointmentInclude,
+    });
+
+    await logActivity(userId, 'APPOINTMENT_RESCHEDULED', 'appointments', id, {
+      patientId: appointment.patientId,
+      from: appointment.scheduledAt.toISOString(),
+      to: scheduled.toISOString(),
+      fromDoctorId: appointment.doctorId,
+      toDoctorId: targetDoctorId,
+      byRole: userRole,
+    }, req);
+
+    res.json({ success: true, message: 'Appointment rescheduled successfully', data: updated });
   } catch (error) {
     next(error);
   }

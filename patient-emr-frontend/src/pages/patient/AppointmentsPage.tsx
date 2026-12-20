@@ -1,6 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { EmptyState } from '../../components/dashboard/EmptyState';
-import { AnimatePresence, ErrorPanel, PageLoader, motion, staggerContainer } from '../../components/motion';
+import { ErrorPanel, PageLoader, motion, staggerContainer } from '../../components/motion';
+import { BookingModal, BookingMode } from '../../components/scheduling/BookingModal';
+import { ReasonDialog } from '../../components/scheduling/ReasonDialog';
+import { WaitlistPanel } from '../../components/scheduling/WaitlistPanel';
 import { useApi } from '../../hooks/useApi';
 import {
   apiMessage,
@@ -10,119 +13,133 @@ import {
   formatDate,
   formatDateTime,
   fullName,
-  TimeSlot,
+  schedulingService,
   toDateInput,
+  WaitlistEntry,
 } from '../../services/emrService';
 
 const statusConfig: Record<string, { label: string; color: string; dot: string }> = {
   CONFIRMED: { label: 'Confirmed', color: 'bg-secondary-100 text-secondary-700 dark:bg-secondary-900/40 dark:text-secondary-300', dot: 'bg-secondary-500' },
   SCHEDULED: { label: 'Scheduled', color: 'bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300', dot: 'bg-primary-500' },
+  CHECKED_IN: { label: 'Checked in', color: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300', dot: 'bg-indigo-500' },
   COMPLETED: { label: 'Completed', color: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400', dot: 'bg-neutral-400' },
   CANCELLED: { label: 'Cancelled', color: 'bg-error-100 text-error-700 dark:bg-error-900/40 dark:text-error-300', dot: 'bg-error-500' },
   NO_SHOW: { label: 'No show', color: 'bg-accent-100 text-accent-700 dark:bg-accent-900/40 dark:text-accent-300', dot: 'bg-accent-500' },
 };
 const statusOf = (s: string) => statusConfig[s] || { label: s, color: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400', dot: 'bg-neutral-400' };
 const avatarFor = (doc?: AppointmentDoctor) => ((doc?.firstName || '').length % 2 === 0 ? '👨‍⚕️' : '👩‍⚕️');
-
-type BookingStep = 'doctor' | 'datetime' | 'reason' | 'confirm' | 'success';
-
-const bookingSteps: BookingStep[] = ['doctor', 'datetime', 'reason', 'confirm'];
-const stepTitles: Record<BookingStep, string> = {
-  doctor: 'Select a Doctor',
-  datetime: 'Select Date & Time',
-  reason: 'Reason for Visit',
-  confirm: 'Confirm Appointment',
-  success: 'Appointment Booked!',
-};
+const isActive = (s: string) => s === 'SCHEDULED' || s === 'CONFIRMED';
 
 export const AppointmentsPage: React.FC = () => {
   const { data: appointments, loading, error, reload } = useApi<Appointment[]>(() => appointmentService.list(), []);
   const { data: doctorsData } = useApi<AppointmentDoctor[]>(() => appointmentService.doctors(), []);
+  const { data: waitlistData, loading: waitlistLoading, reload: reloadWaitlist } = useApi<WaitlistEntry[]>(() => schedulingService.waitlist(), []);
   const doctors = useMemo(() => doctorsData || [], [doctorsData]);
+  const waitlist = useMemo(() => (waitlistData || []).filter((e) => e.status === 'WAITING' || e.status === 'OFFERED'), [waitlistData]);
 
   const [activeTab, setActiveTab] = useState<'upcoming' | 'past'>('upcoming');
-  const [showBooking, setShowBooking] = useState(false);
-  const [step, setStep] = useState<BookingStep>('doctor');
-  const [selectedDoctor, setSelectedDoctor] = useState<AppointmentDoctor | null>(null);
-  const [selectedDate, setSelectedDate] = useState('');
-  const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
-  const [slots, setSlots] = useState<TimeSlot[]>([]);
-  const [slotsLoading, setSlotsLoading] = useState(false);
-  const [slotsError, setSlotsError] = useState<string | null>(null);
-  const [reason, setReason] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [bookingMode, setBookingMode] = useState<BookingMode | null>(null);
+  const [bookingAppointment, setBookingAppointment] = useState<Appointment | null>(null);
+  const [bookingEntry, setBookingEntry] = useState<WaitlistEntry | null>(null);
+
+  const [cancelTarget, setCancelTarget] = useState<Appointment | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+
+  const [showJoinForm, setShowJoinForm] = useState(false);
+  const [joinDoctorId, setJoinDoctorId] = useState('');
+  const [joinDate, setJoinDate] = useState('');
+  const [joinReason, setJoinReason] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [waitlistBusyId, setWaitlistBusyId] = useState<string | null>(null);
+
+  const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const now = Date.now();
   const list = useMemo(() => appointments || [], [appointments]);
+  const now = Date.now();
   const upcoming = useMemo(
-    () => list.filter((a) => (a.status === 'SCHEDULED' || a.status === 'CONFIRMED') && new Date(a.scheduledAt).getTime() >= now).sort((a, b) => +new Date(a.scheduledAt) - +new Date(b.scheduledAt)),
+    () => list.filter((a) => isActive(a.status) && new Date(a.scheduledAt).getTime() >= now).sort((a, b) => +new Date(a.scheduledAt) - +new Date(b.scheduledAt)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [list]
   );
   const past = useMemo(
-    () => list.filter((a) => !((a.status === 'SCHEDULED' || a.status === 'CONFIRMED') && new Date(a.scheduledAt).getTime() >= now)).sort((a, b) => +new Date(b.scheduledAt) - +new Date(a.scheduledAt)),
+    () => list.filter((a) => !(isActive(a.status) && new Date(a.scheduledAt).getTime() >= now)).sort((a, b) => +new Date(b.scheduledAt) - +new Date(a.scheduledAt)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [list]
   );
 
-  // Load real availability whenever doctor + date are chosen
-  useEffect(() => {
-    if (step !== 'datetime' || !selectedDoctor || !selectedDate) { setSlots([]); return; }
-    let cancelled = false;
-    setSlotsLoading(true);
-    setSlotsError(null);
-    setSelectedSlot(null);
-    appointmentService
-      .slots(selectedDoctor.id, selectedDate)
-      .then((s) => { if (!cancelled) setSlots(s); })
-      .catch((err) => { if (!cancelled) { setSlots([]); setSlotsError(apiMessage(err, 'Could not load available times.')); } })
-      .finally(() => { if (!cancelled) setSlotsLoading(false); });
-    return () => { cancelled = true; };
-  }, [step, selectedDoctor, selectedDate]);
+  const refreshAll = () => {
+    reload();
+    reloadWaitlist();
+  };
 
-  const handleBook = async () => {
-    if (!selectedDoctor || !selectedSlot) return;
-    setIsSubmitting(true);
-    setSubmitError(null);
+  const openBooking = (mode: BookingMode, appointment?: Appointment | null, entry?: WaitlistEntry | null) => {
+    setActionError(null);
+    setNotice(null);
+    setBookingAppointment(appointment || null);
+    setBookingEntry(entry || null);
+    setBookingMode(mode);
+  };
+  const closeBooking = () => {
+    setBookingMode(null);
+    setBookingAppointment(null);
+    setBookingEntry(null);
+  };
+
+  const confirmCancel = async (reason: string) => {
+    if (!cancelTarget) return;
+    setCancelBusy(true);
+    setCancelError(null);
     try {
-      await appointmentService.create({
-        doctorId: selectedDoctor.id,
-        scheduledAt: selectedSlot.scheduledAt,
-        reason: reason.trim() || undefined,
-      });
-      setStep('success');
-      reload();
+      const res = await appointmentService.cancel(cancelTarget.id, reason || undefined);
+      const offered = res?.data?.offered?.length || 0;
+      setNotice(offered > 0 ? `Appointment cancelled. The freed slot was offered to ${offered} waiting patient${offered === 1 ? '' : 's'}.` : 'Appointment cancelled.');
+      setCancelTarget(null);
+      refreshAll();
     } catch (err) {
-      setSubmitError(apiMessage(err, 'Booking failed. Please try another time slot.'));
+      setCancelError(apiMessage(err, 'Could not cancel the appointment.'));
     } finally {
-      setIsSubmitting(false);
+      setCancelBusy(false);
     }
   };
 
-  const handleCancel = async (apt: Appointment) => {
-    setCancellingId(apt.id);
+  const handleLeaveWaitlist = async (entry: WaitlistEntry) => {
+    setWaitlistBusyId(entry.id);
     setActionError(null);
     try {
-      await appointmentService.cancel(apt.id);
-      reload();
+      await schedulingService.leaveWaitlist(entry.id);
+      setNotice('You have been removed from the waitlist.');
+      reloadWaitlist();
     } catch (err) {
-      setActionError(apiMessage(err, 'Could not cancel the appointment.'));
+      setActionError(apiMessage(err, 'Could not leave the waitlist.'));
     } finally {
-      setCancellingId(null);
+      setWaitlistBusyId(null);
     }
   };
 
-  const resetBooking = () => {
-    setShowBooking(false);
-    setStep('doctor');
-    setSelectedDoctor(null);
-    setSelectedDate('');
-    setSelectedSlot(null);
-    setReason('');
-    setSubmitError(null);
+  const handleJoinWaitlist = async () => {
+    if (!joinReason.trim()) return;
+    setJoining(true);
+    setJoinError(null);
+    try {
+      await schedulingService.joinWaitlist({
+        doctorId: joinDoctorId || null,
+        preferredDate: joinDate || null,
+        reason: joinReason.trim(),
+      });
+      setNotice('Added to the waitlist. We will offer you the next freed slot — keep an eye on this page.');
+      setShowJoinForm(false);
+      setJoinDoctorId('');
+      setJoinDate('');
+      setJoinReason('');
+      reloadWaitlist();
+    } catch (err) {
+      setJoinError(apiMessage(err, 'Could not join the waitlist.'));
+    } finally {
+      setJoining(false);
+    }
   };
 
   const today = toDateInput(new Date());
@@ -130,7 +147,6 @@ export const AppointmentsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold font-headline text-neutral-900 dark:text-white">Appointments</h1>
@@ -139,7 +155,7 @@ export const AppointmentsPage: React.FC = () => {
         <motion.button
           whileHover={{ scale: 1.04 }}
           whileTap={{ scale: 0.97 }}
-          onClick={() => setShowBooking(true)}
+          onClick={() => openBooking('book')}
           className="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-blue-500 to-cyan-400 hover:from-blue-600 hover:to-cyan-500 shadow-elevation-2 hover:shadow-elevation-3 transition-all duration-300"
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -149,7 +165,6 @@ export const AppointmentsPage: React.FC = () => {
         </motion.button>
       </div>
 
-      {/* Tabs */}
       <div className="flex gap-1 p-1 bg-neutral-100 dark:bg-neutral-800 rounded-xl w-fit relative">
         {(['upcoming', 'past'] as const).map((tab) => (
           <button
@@ -167,13 +182,22 @@ export const AppointmentsPage: React.FC = () => {
         ))}
       </div>
 
+      {notice && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-secondary-50 dark:bg-secondary-950/30 text-sm text-secondary-700 dark:text-secondary-300 border border-secondary-100 dark:border-secondary-900/40"
+        >
+          <span>{notice}</span>
+          <button onClick={() => setNotice(null)} aria-label="Dismiss" className="text-secondary-500 hover:text-secondary-700 dark:hover:text-secondary-200">✕</button>
+        </motion.div>
+      )}
       {actionError && (
         <div className="px-4 py-3 rounded-xl bg-error-50 dark:bg-error-950/30 text-sm text-error-700 dark:text-error-300 border border-error-100 dark:border-error-900/40">
           {actionError}
         </div>
       )}
 
-      {/* Appointment list */}
       {loading ? (
         <PageLoader label="Loading your appointments…" />
       ) : error ? (
@@ -188,7 +212,7 @@ export const AppointmentsPage: React.FC = () => {
                 description={activeTab === 'upcoming' ? 'Book your first appointment to get started.' : 'No past appointments found.'}
                 action={
                   activeTab === 'upcoming' ? (
-                    <button onClick={() => setShowBooking(true)} className="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-500 to-cyan-400">Book Now</button>
+                    <button onClick={() => openBooking('book')} className="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-500 to-cyan-400">Book Now</button>
                   ) : undefined
                 }
               />
@@ -197,7 +221,7 @@ export const AppointmentsPage: React.FC = () => {
             visible.map((apt) => {
               const sc = statusOf(apt.status);
               const when = formatDateTime(apt.scheduledAt);
-              const canCancel = apt.status === 'SCHEDULED' || apt.status === 'CONFIRMED';
+              const canChange = isActive(apt.status) && new Date(apt.scheduledAt).getTime() > now;
               return (
                 <motion.div
                   key={apt.id}
@@ -236,15 +260,30 @@ export const AppointmentsPage: React.FC = () => {
                           </div>
                         )}
                       </div>
+                      {(apt.rescheduleCount || 0) > 0 && apt.rescheduledAt && (
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">↻ Rescheduled{(apt.rescheduleCount || 0) > 1 ? ` ${apt.rescheduleCount} times` : ''} · last on {formatDate(apt.rescheduledAt)}</p>
+                      )}
+                      {apt.status === 'CANCELLED' && apt.cancelReason && (
+                        <p className="text-xs text-error-600 dark:text-error-400 mt-2">Cancelled: {apt.cancelReason}</p>
+                      )}
                     </div>
-                    {canCancel && (
-                      <button
-                        onClick={() => handleCancel(apt)}
-                        disabled={cancellingId === apt.id}
-                        className="flex-shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold text-error-600 dark:text-error-400 bg-error-50 dark:bg-error-950/20 hover:bg-error-100 dark:hover:bg-error-950/40 transition-colors disabled:opacity-50"
-                      >
-                        {cancellingId === apt.id ? 'Cancelling…' : 'Cancel'}
-                      </button>
+                    {canChange && (
+                      <div className="flex flex-col gap-2 flex-shrink-0">
+                        <motion.button
+                          whileHover={{ scale: 1.03 }}
+                          whileTap={{ scale: 0.97 }}
+                          onClick={() => openBooking('reschedule', apt)}
+                          className="px-3 py-1.5 rounded-xl text-xs font-semibold text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-950/30 hover:bg-primary-100 dark:hover:bg-primary-900/40 transition-colors"
+                        >
+                          Reschedule
+                        </motion.button>
+                        <button
+                          onClick={() => { setCancelError(null); setCancelTarget(apt); }}
+                          className="px-3 py-1.5 rounded-xl text-xs font-semibold text-error-600 dark:text-error-400 bg-error-50 dark:bg-error-950/20 hover:bg-error-100 dark:hover:bg-error-950/40 transition-colors"
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     )}
                   </div>
                 </motion.div>
@@ -254,197 +293,116 @@ export const AppointmentsPage: React.FC = () => {
         </motion.div>
       )}
 
-      {/* Booking modal */}
-      <AnimatePresence>
-        {showBooking && (
-          <motion.div
-            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={step !== 'success' ? resetBooking : undefined}
+      <motion.section
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.08 }}
+        className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-5 shadow-elevation-1"
+      >
+        <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
+          <div>
+            <h2 className="font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+              <span>🎟️</span> Waitlist
+            </h2>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
+              Can&apos;t find a slot? Join the waitlist and we&apos;ll offer you the next appointment that frees up.
+            </p>
+          </div>
+          <motion.button
+            whileHover={{ scale: 1.03 }}
+            whileTap={{ scale: 0.97 }}
+            onClick={() => { setJoinError(null); setShowJoinForm((v) => !v); }}
+            className="px-4 py-2 rounded-xl text-sm font-semibold text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-950/30 hover:bg-primary-100 dark:hover:bg-primary-900/40 transition-colors"
           >
-            <motion.div
-              className="bg-white dark:bg-neutral-900 rounded-2xl shadow-elevation-4 w-full max-w-lg border border-neutral-100 dark:border-neutral-800 overflow-hidden"
-              initial={{ opacity: 0, y: 30, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 20, scale: 0.97 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="h-1.5 bg-gradient-to-r from-blue-500 to-cyan-400" />
-              <div className="p-6 border-b border-neutral-100 dark:border-neutral-800 flex items-center justify-between">
+            {showJoinForm ? 'Close' : 'Join waitlist'}
+          </motion.button>
+        </div>
+
+        {showJoinForm && (
+          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="overflow-hidden mb-4">
+            <div className="rounded-xl border border-primary-100 dark:border-primary-900/40 bg-primary-50/50 dark:bg-primary-950/10 p-4 space-y-3">
+              <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <h3 className="font-bold text-neutral-900 dark:text-white">{stepTitles[step]}</h3>
-                  {step !== 'success' && (
-                    <div className="flex items-center gap-1.5 mt-2">
-                      {bookingSteps.map((s, i) => (
-                        <motion.div
-                          key={s}
-                          layout
-                          className={`h-1.5 rounded-full ${bookingSteps.indexOf(step) >= i ? 'bg-blue-500' : 'bg-neutral-200 dark:bg-neutral-700'}`}
-                          animate={{ width: step === s ? 24 : 16 }}
-                          transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                        />
-                      ))}
-                    </div>
-                  )}
+                  <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1.5">Doctor</label>
+                  <select
+                    value={joinDoctorId}
+                    onChange={(e) => setJoinDoctorId(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                  >
+                    <option value="">Any available doctor</option>
+                    {doctors.map((doc) => (
+                      <option key={doc.id} value={doc.id}>Dr. {fullName(doc)}{doc.doctorProfile?.specialization ? ` — ${doc.doctorProfile.specialization}` : ''}</option>
+                    ))}
+                  </select>
                 </div>
-                <button onClick={resetBooking} className="w-8 h-8 rounded-xl flex items-center justify-center text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-all">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-                </button>
+                <div>
+                  <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1.5">Preferred date (optional)</label>
+                  <input
+                    type="date"
+                    min={today}
+                    value={joinDate}
+                    onChange={(e) => setJoinDate(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                  />
+                </div>
               </div>
-
-              <div className="p-6">
-                <AnimatePresence mode="wait">
-                  <motion.div key={step} initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
-                    {step === 'doctor' && (
-                      <div className="space-y-3">
-                        <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-4">Select a Doctor</p>
-                        {doctors.length === 0 && <p className="text-sm text-neutral-500">No doctors are available right now.</p>}
-                        {doctors.map((doc) => (
-                          <motion.button
-                            key={doc.id}
-                            whileHover={{ x: 3 }}
-                            whileTap={{ scale: 0.99 }}
-                            onClick={() => { setSelectedDoctor(doc); setStep('datetime'); }}
-                            className={`w-full flex items-center gap-4 p-4 rounded-xl border-2 transition-colors duration-200 text-left ${selectedDoctor?.id === doc.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/20' : 'border-neutral-200 dark:border-neutral-700 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/50 dark:hover:bg-blue-950/10'}`}
-                          >
-                            <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-900/40 flex items-center justify-center text-xl flex-shrink-0">{avatarFor(doc)}</div>
-                            <div className="flex-1">
-                              <p className="font-semibold text-neutral-800 dark:text-neutral-100">Dr. {fullName(doc)}</p>
-                              <p className="text-xs text-neutral-500 dark:text-neutral-400">{doc.doctorProfile?.specialization || 'General Practice'}{doc.doctorProfile?.department ? ` · ${doc.doctorProfile.department}` : ''}</p>
-                            </div>
-                            <svg className="w-4 h-4 text-neutral-300 dark:text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-                          </motion.button>
-                        ))}
-                      </div>
-                    )}
-
-                    {step === 'datetime' && (
-                      <div className="space-y-4">
-                        <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">Select Date & Time <span className="font-normal text-neutral-400">with Dr. {fullName(selectedDoctor)}</span></p>
-                        <div>
-                          <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1.5">Date</label>
-                          <input
-                            type="date"
-                            min={today}
-                            value={selectedDate}
-                            onChange={(e) => setSelectedDate(e.target.value)}
-                            className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 transition-all"
-                          />
-                        </div>
-                        {selectedDate && (
-                          <div>
-                            <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-2">Available Time Slots</label>
-                            {slotsLoading ? (
-                              <div className="grid grid-cols-3 gap-2">
-                                {Array.from({ length: 6 }).map((_, i) => (
-                                  <div key={i} className="h-9 rounded-xl bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
-                                ))}
-                              </div>
-                            ) : slotsError ? (
-                              <p className="text-xs text-error-600 dark:text-error-400">{slotsError}</p>
-                            ) : slots.length === 0 ? (
-                              <p className="text-xs text-neutral-500">No slots available on this day.</p>
-                            ) : (
-                              <motion.div className="grid grid-cols-3 gap-2" initial="hidden" animate="show" variants={{ hidden: {}, show: { transition: { staggerChildren: 0.03 } } }}>
-                                {slots.map((slot) => (
-                                  <motion.button
-                                    key={slot.scheduledAt}
-                                    variants={{ hidden: { opacity: 0, scale: 0.9 }, show: { opacity: 1, scale: 1 } }}
-                                    whileHover={slot.available ? { scale: 1.04 } : undefined}
-                                    whileTap={slot.available ? { scale: 0.96 } : undefined}
-                                    disabled={!slot.available}
-                                    onClick={() => setSelectedSlot(slot)}
-                                    className={`py-2 rounded-xl text-xs font-semibold transition-colors duration-200 ${selectedSlot?.scheduledAt === slot.scheduledAt ? 'bg-blue-500 text-white shadow-elevation-1' : slot.available ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:bg-blue-100 dark:hover:bg-blue-900/30' : 'bg-neutral-50 dark:bg-neutral-800/40 text-neutral-300 dark:text-neutral-600 line-through cursor-not-allowed'}`}
-                                  >
-                                    {slot.label}
-                                  </motion.button>
-                                ))}
-                              </motion.div>
-                            )}
-                          </div>
-                        )}
-                        <div className="flex gap-3 pt-2">
-                          <button onClick={() => setStep('doctor')} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-neutral-600 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-all">Back</button>
-                          <button onClick={() => setStep('reason')} disabled={!selectedDate || !selectedSlot} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-500 to-cyan-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all">Continue</button>
-                        </div>
-                      </div>
-                    )}
-
-                    {step === 'reason' && (
-                      <div className="space-y-4">
-                        <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">Reason for Visit</p>
-                        <textarea
-                          value={reason}
-                          onChange={(e) => setReason(e.target.value)}
-                          placeholder="Briefly describe your symptoms or reason for the appointment..."
-                          rows={4}
-                          className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 transition-all resize-none"
-                        />
-                        <div className="flex gap-3">
-                          <button onClick={() => setStep('datetime')} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-neutral-600 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-all">Back</button>
-                          <button onClick={() => setStep('confirm')} disabled={!reason.trim()} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-500 to-cyan-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all">Review</button>
-                        </div>
-                      </div>
-                    )}
-
-                    {step === 'confirm' && (
-                      <div className="space-y-4">
-                        <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">Confirm Appointment</p>
-                        <div className="bg-blue-50 dark:bg-blue-950/20 rounded-xl p-4 space-y-3 border border-blue-100 dark:border-blue-900/40">
-                          {[
-                            { label: 'Doctor', value: `Dr. ${fullName(selectedDoctor)}` },
-                            { label: 'Specialty', value: selectedDoctor?.doctorProfile?.specialization || 'General Practice' },
-                            { label: 'Date', value: formatDate(selectedSlot?.scheduledAt || selectedDate) },
-                            { label: 'Time', value: selectedSlot?.label || '—' },
-                            { label: 'Reason', value: reason },
-                          ].map((row) => (
-                            <div key={row.label} className="flex justify-between text-sm">
-                              <span className="text-neutral-500 dark:text-neutral-400">{row.label}</span>
-                              <span className="font-semibold text-neutral-800 dark:text-neutral-100 text-right max-w-[60%]">{row.value}</span>
-                            </div>
-                          ))}
-                        </div>
-                        {submitError && <p className="text-xs text-error-600 dark:text-error-400">{submitError}</p>}
-                        <div className="flex gap-3">
-                          <button onClick={() => setStep('reason')} disabled={isSubmitting} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-neutral-600 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-all">Back</button>
-                          <button onClick={handleBook} disabled={isSubmitting} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-500 to-cyan-400 disabled:opacity-60 transition-all">
-                            {isSubmitting ? (
-                              <span className="flex items-center justify-center gap-2">
-                                <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
-                                Booking...
-                              </span>
-                            ) : 'Confirm Booking'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {step === 'success' && (
-                      <div className="text-center py-4">
-                        <motion.div
-                          initial={{ scale: 0 }}
-                          animate={{ scale: 1 }}
-                          transition={{ type: 'spring', stiffness: 260, damping: 16 }}
-                          className="w-20 h-20 rounded-full bg-secondary-100 dark:bg-secondary-900/30 flex items-center justify-center mx-auto mb-4"
-                        >
-                          <svg className="w-10 h-10 text-secondary-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                        </motion.div>
-                        <h3 className="text-lg font-bold text-neutral-900 dark:text-white mb-2">Appointment Booked!</h3>
-                        <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-1">Your appointment with <strong>Dr. {fullName(selectedDoctor)}</strong></p>
-                        <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-6">on <strong>{formatDate(selectedSlot?.scheduledAt || selectedDate)}</strong> at <strong>{selectedSlot?.label}</strong> is confirmed.</p>
-                        <button onClick={resetBooking} className="px-6 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-500 to-cyan-400">Done</button>
-                      </div>
-                    )}
-                  </motion.div>
-                </AnimatePresence>
+              <div>
+                <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1.5">Why do you need an appointment?</label>
+                <textarea
+                  value={joinReason}
+                  onChange={(e) => setJoinReason(e.target.value)}
+                  rows={2}
+                  placeholder="e.g. Persistent headache for 3 days, would like to be seen this week"
+                  className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
+                />
               </div>
-            </motion.div>
+              {joinError && <p className="text-xs text-error-600 dark:text-error-400">{joinError}</p>}
+              <div className="flex justify-end">
+                <motion.button
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={handleJoinWaitlist}
+                  disabled={joining || !joinReason.trim()}
+                  className="px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-500 to-cyan-400 disabled:opacity-50 disabled:cursor-not-allowed shadow-elevation-1"
+                >
+                  {joining ? 'Joining…' : 'Join waitlist'}
+                </motion.button>
+              </div>
+            </div>
           </motion.div>
         )}
-      </AnimatePresence>
+
+        <WaitlistPanel
+          entries={waitlist}
+          loading={waitlistLoading && !waitlistData}
+          busyId={waitlistBusyId}
+          onBook={(entry) => openBooking('waitlist', null, entry)}
+          onLeave={handleLeaveWaitlist}
+        />
+      </motion.section>
+
+      <BookingModal
+        open={bookingMode !== null}
+        mode={bookingMode || 'book'}
+        doctors={doctors}
+        appointment={bookingAppointment}
+        entry={bookingEntry}
+        onClose={closeBooking}
+        onDone={refreshAll}
+      />
+
+      <ReasonDialog
+        open={cancelTarget !== null}
+        title="Cancel this appointment?"
+        description={cancelTarget ? `Dr. ${fullName(cancelTarget.doctor, 'Doctor')} · ${formatDateTime(cancelTarget.scheduledAt).date} at ${formatDateTime(cancelTarget.scheduledAt).time}. The slot will be offered to patients on the waitlist.` : undefined}
+        placeholder="Reason for cancelling (optional) — e.g. feeling better, schedule clash"
+        confirmLabel="Cancel appointment"
+        tone="danger"
+        busy={cancelBusy}
+        error={cancelError}
+        onClose={() => { if (!cancelBusy) { setCancelTarget(null); setCancelError(null); } }}
+        onConfirm={confirmCancel}
+      />
     </div>
   );
 };

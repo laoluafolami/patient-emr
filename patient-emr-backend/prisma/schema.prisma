@@ -100,6 +100,11 @@ model User {
   patientAppointments Appointment[] @relation("PatientAppointments")
   doctorAppointments  Appointment[] @relation("DoctorAppointments")
 
+  // Scheduling
+  doctorLeaves   DoctorLeave[]   @relation("DoctorLeaves")
+  patientWaitlist WaitlistEntry[] @relation("PatientWaitlist")
+  doctorWaitlist  WaitlistEntry[] @relation("DoctorWaitlist")
+
   // Messages
   sentMessages     Message[] @relation("SentMessages")
   receivedMessages Message[] @relation("ReceivedMessages")
@@ -231,6 +236,11 @@ model Appointment {
   status      AppointmentStatus @default(SCHEDULED)
   notes       String?
   reason      String?
+  rescheduledAt  DateTime?
+  rescheduleCount Int            @default(0)
+  cancelledAt    DateTime?
+  cancelledById  String?
+  cancelReason   String?
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
@@ -241,6 +251,51 @@ model Appointment {
 
   @@index([scheduledAt])
   @@map("appointments")
+}
+
+enum WaitlistStatus {
+  WAITING
+  OFFERED
+  BOOKED
+  CANCELLED
+}
+
+/// A doctor's time off: every slot between startDate and endDate (inclusive, local days) is unbookable.
+model DoctorLeave {
+  id          String    @id @default(cuid())
+  doctorId    String
+  startDate   DateTime
+  endDate     DateTime
+  reason      String?
+  createdById String
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  doctor User @relation("DoctorLeaves", fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@index([doctorId, startDate, endDate])
+  @@map("doctor_leaves")
+}
+
+/// Patients waiting for a slot with a doctor (or any doctor). A cancellation offers the freed slot to the oldest waiting entry.
+model WaitlistEntry {
+  id            String         @id @default(cuid())
+  patientId     String
+  doctorId      String?
+  preferredDate DateTime?
+  reason        String?
+  status        WaitlistStatus @default(WAITING)
+  offeredAt     DateTime?
+  appointmentId String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  patient User  @relation("PatientWaitlist", fields: [patientId], references: [id], onDelete: Cascade)
+  doctor  User? @relation("DoctorWaitlist", fields: [doctorId], references: [id])
+
+  @@index([status, doctorId])
+  @@index([patientId])
+  @@map("waitlist_entries")
 }
 
 model VitalSign {

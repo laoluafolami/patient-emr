@@ -3,16 +3,21 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ToastContainer, useToast } from '../../components/Toast';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import { AmbientOrbs, AnimatedNumber, ErrorPanel, Flyout, MotionCard, PageTransition, Skeleton, staggerContainer, fadeUp } from '../../components/motion';
+import { useApi } from '../../hooks/useApi';
 import { useLiveData } from '../../hooks/useLiveData';
+import { BookingModal } from '../../components/scheduling/BookingModal';
+import { WaitlistPanel } from '../../components/scheduling/WaitlistPanel';
 import {
   AppointmentDoctor,
   apiMessage,
   appointmentService,
   fullName,
+  schedulingService,
   visitService,
   visitStatusLabel,
   Visit,
   VisitStatus,
+  WaitlistEntry,
 } from '../../services/emrService';
 import { Confetti, Field, JourneyRail, PatientAvatar, StatusPill, ageFrom, inputCls, whenTime } from '../clinical/ui';
 
@@ -39,12 +44,16 @@ export const FrontDeskQueuePage: React.FC = () => {
   const [cancelReason, setCancelReason] = useState('');
   const [showCancel, setShowCancel] = useState(false);
   const [handoff, setHandoff] = useState<{ visit: Visit; doctorName: string } | null>(null);
+  const { data: waitlist, loading: waitlistLoading, reload: reloadWaitlist } = useApi<WaitlistEntry[]>(() => schedulingService.waitlist(), []);
+  const [showWaitlist, setShowWaitlist] = useState(false);
+  const [waitlistBooking, setWaitlistBooking] = useState<WaitlistEntry | null>(null);
+  const [waitlistBusyId, setWaitlistBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     appointmentService.doctors().then(setDoctors).catch(() => setDoctors([]));
   }, []);
 
-  const today = visits || [];
+  const today = useMemo(() => visits || [], [visits]);
   const selected = today.find((v) => v.id === selectedId) || null;
 
   const stats = useMemo(() => {
@@ -125,6 +134,20 @@ export const FrontDeskQueuePage: React.FC = () => {
     }
   };
 
+  const handleLeaveWaitlist = async (entry: WaitlistEntry) => {
+    setWaitlistBusyId(entry.id);
+    try {
+      await schedulingService.leaveWaitlist(entry.id);
+      success('Removed from the waitlist.');
+      await reloadWaitlist();
+    } catch (err) {
+      toastError(apiMessage(err, 'Could not update the waitlist.'));
+    } finally {
+      setWaitlistBusyId(null);
+    }
+  };
+
+  const activeWaitlist = (waitlist || []).filter((e) => e.status === 'WAITING' || e.status === 'OFFERED');
   const latestVitals = selected?.vitalSigns?.[0];
 
   return (
@@ -291,6 +314,56 @@ export const FrontDeskQueuePage: React.FC = () => {
           </motion.div>
         )}
 
+
+        {/* Waitlist */}
+        <motion.section
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 overflow-hidden"
+        >
+          <button
+            onClick={() => setShowWaitlist((v) => !v)}
+            aria-expanded={showWaitlist}
+            aria-label="Toggle waitlist"
+            className="w-full flex items-center justify-between gap-3 px-5 py-4 text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-orange-400 text-white flex items-center justify-center flex-shrink-0">🎟️</div>
+              <div>
+                <p className="font-bold text-neutral-900 dark:text-white text-sm">Waitlist</p>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  {activeWaitlist.length === 0 ? 'No one waiting for a slot' : `${activeWaitlist.length} patient${activeWaitlist.length === 1 ? '' : 's'} waiting · ${activeWaitlist.filter((e) => e.status === 'OFFERED').length} offered a freed slot`}
+                </p>
+              </div>
+            </div>
+            <motion.svg animate={{ rotate: showWaitlist ? 180 : 0 }} className="w-4 h-4 text-neutral-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+            </motion.svg>
+          </button>
+          <AnimatePresence initial={false}>
+            {showWaitlist && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.25, ease: 'easeInOut' }}
+                className="overflow-hidden"
+              >
+                <div className="px-5 pb-5 pt-1">
+                  <WaitlistPanel
+                    entries={activeWaitlist}
+                    loading={waitlistLoading && !waitlist}
+                    showPatient
+                    busyId={waitlistBusyId}
+                    onBook={(entry) => setWaitlistBooking(entry)}
+                    onLeave={handleLeaveWaitlist}
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.section>
+
         {/* Visit detail flyout */}
         <Flyout
           open={!!selected}
@@ -430,6 +503,15 @@ export const FrontDeskQueuePage: React.FC = () => {
             </motion.div>
           )}
         </Flyout>
+
+        <BookingModal
+          open={waitlistBooking !== null}
+          mode="waitlist"
+          doctors={doctors}
+          entry={waitlistBooking}
+          onClose={() => setWaitlistBooking(null)}
+          onDone={() => { void reloadWaitlist(); void refresh(true); }}
+        />
       </div>
     </PageTransition>
   );
