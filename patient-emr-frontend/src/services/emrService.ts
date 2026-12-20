@@ -508,6 +508,52 @@ export const userService = {
   resetPassword: async (id: string) => (await apiClient.post(`/users/${id}/reset-password`)).data,
 };
 
+// ── Staff invitations ────────────────────────────────────────────────────────
+export type InviteStatus = 'PENDING' | 'ACCEPTED' | 'REVOKED' | 'EXPIRED';
+
+export interface StaffInvite {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  role: Role;
+  status: InviteStatus;
+  expiresAt: string;
+  acceptedAt?: string | null;
+  revokedAt?: string | null;
+  createdAt: string;
+  invitedBy?: string | null;
+}
+
+export interface InviteLinkResponse {
+  invite: StaffInvite;
+  inviteUrl: string;
+  expiresInHours: number;
+}
+
+export interface InviteTokenInfo {
+  email: string;
+  firstName: string;
+  lastName: string;
+  role: Role;
+  roleLabel: string;
+  expiresAt: string;
+}
+
+export const inviteService = {
+  list: async () =>
+    (await apiClient.get<{ success: boolean; data: { invites: StaffInvite[] } }>('/invites')).data.data.invites,
+  create: async (payload: { email: string; firstName: string; lastName: string; role: Role; phone?: string }) =>
+    (await apiClient.post<{ success: boolean; message: string; data: InviteLinkResponse }>('/invites', payload)).data,
+  revoke: async (id: string) => (await apiClient.post(`/invites/${id}/revoke`)).data,
+  resend: async (id: string) =>
+    (await apiClient.post<{ success: boolean; message: string; data: InviteLinkResponse }>(`/invites/${id}/resend`)).data,
+  getByToken: async (token: string) =>
+    (await apiClient.get<{ success: boolean; data: { invite: InviteTokenInfo } }>(`/invites/token/${encodeURIComponent(token)}`)).data.data.invite,
+  accept: async (payload: { token: string; password: string; confirmPassword: string }) =>
+    (await apiClient.post<{ success: boolean; message: string; data: { user: { id: string; email: string; firstName: string; lastName: string; role: Role } } }>('/invites/accept', payload)).data,
+};
+
 // ── Visit / clinical workflow types ─────────────────────────────────────────
 export type VisitStatus =
   | 'WAITING'

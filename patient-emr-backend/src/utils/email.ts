@@ -238,4 +238,49 @@ export const emailTemplates = {
     `,
     text: `Hi ${firstName}, your password has been changed successfully. If you didn't do this, contact your administrator.`,
   }),
+
+  staffInvite: (firstName: string, roleLabel: string, inviteUrl: string, expiresInHours: number) => ({
+    subject: `You're invited to join Patient EMR as ${/^[aeiou]/i.test(roleLabel) ? 'an' : 'a'} ${roleLabel}`,
+    html: `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <style>
+          body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 0; background: #F8F9FA; }
+          .container { max-width: 600px; margin: 40px auto; background: white; border-radius: 16px; overflow: hidden; box-shadow: 0 8px 32px rgba(0,0,0,0.12); }
+          .header { background: linear-gradient(135deg, #4A90E2 0%, #2ECC71 100%); padding: 40px 32px; text-align: center; }
+          .header h1 { color: white; margin: 0; font-size: 28px; font-weight: 700; }
+          .body { padding: 40px 32px; }
+          .text { color: #5F6368; font-size: 15px; line-height: 1.6; }
+          .cta-button { display: inline-block; background: linear-gradient(135deg, #4A90E2 0%, #2ECC71 100%); color: white; text-decoration: none; padding: 14px 32px; border-radius: 12px; font-weight: 600; margin: 24px 0; }
+          .expiry-note { background: #FFF7ED; border: 1px solid #FED7AA; border-radius: 12px; padding: 16px; color: #C2410C; font-size: 14px; margin: 24px 0; }
+          .footer { background: #F8F9FA; padding: 24px 32px; text-align: center; color: #9CA3AF; font-size: 13px; }
+        </style>
+      </head>
+      <body>
+        <div class="container">
+          <div class="header"><h1>You've been invited</h1></div>
+          <div class="body">
+            <p class="text">Hi ${firstName},</p>
+            <p class="text">
+              You've been invited to join Patient EMR as <strong>${roleLabel}</strong>.
+              Click the button below to choose your password and activate your account.
+            </p>
+            <a href="${inviteUrl}" class="cta-button">Accept Invitation →</a>
+            <div class="expiry-note">
+              ⏰ This invitation link works once and expires in <strong>${expiresInHours} hours</strong>.
+            </div>
+            <p class="text" style="margin-top: 24px; font-size: 13px; color: #9CA3AF;">
+              If the button doesn't work, copy and paste this URL into your browser:<br>
+              <a href="${inviteUrl}" style="color: #4A90E2; word-break: break-all;">${inviteUrl}</a>
+            </p>
+          </div>
+          <div class="footer"><p>© ${new Date().getFullYear()} Patient EMR System</p></div>
+        </div>
+      </body>
+      </html>
+    `,
+    text: `Hi ${firstName},\n\nYou've been invited to join Patient EMR as ${roleLabel}.\nAccept your invitation here:\n${inviteUrl}\n\nThis link works once and expires in ${expiresInHours} hours.`,
+  }),
 };

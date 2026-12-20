@@ -25,6 +25,7 @@ import dashboardRoutes from './routes/dashboard';
 import settingsRoutes from './routes/settings';
 import systemRoutes from './routes/system';
 import visitRoutes from './routes/visits';
+import inviteRoutes from './routes/invites';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
@@ -98,6 +99,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/system', systemRoutes);
 app.use('/api/visits', visitRoutes);
+app.use('/api/invites', inviteRoutes);
 
 // ============================================================================
 // ERROR HANDLING

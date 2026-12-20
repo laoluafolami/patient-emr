@@ -1,0 +1,188 @@
+import request from 'supertest';
+import app from '../app';
+import prisma from '../lib/prisma';
+
+const api = () => request(app);
+
+const login = async (email: string, password: string) => {
+  const res = await api().post('/api/auth/login').send({ email, password });
+  if (res.status !== 200) throw new Error(`Login failed for ${email}: ${res.status}`);
+  return res.body.data.token as string;
+};
+
+const tokenFromUrl = (inviteUrl: string): string => new URL(inviteUrl).searchParams.get('token') as string;
+
+describe('Staff invitations', () => {
+  let adminToken = '';
+  let doctorToken = '';
+  const runId = Date.now().toString(36);
+  const inviteEmail = (name: string) => `invitee.${name}.${runId}@example.com`;
+  const createdInviteIds: string[] = [];
+  const createdUserIds: string[] = [];
+
+  beforeAll(async () => {
+    adminToken = await login('admin@emr.health', 'Admin@EMR2024!');
+    doctorToken = await login('dr.smith@emr.health', 'Doctor@EMR2024!');
+  });
+
+  afterAll(async () => {
+    try {
+      await prisma.activityLog.deleteMany({ where: { OR: [{ userId: { in: createdUserIds } }, { resourceId: { in: createdInviteIds } }] } });
+      await prisma.session.deleteMany({ where: { user: { email: { contains: `.${runId}@example.com` } } } });
+      await prisma.doctorProfile.deleteMany({ where: { userId: { in: createdUserIds } } });
+      await prisma.nurseProfile.deleteMany({ where: { userId: { in: createdUserIds } } });
+      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+      await prisma.invite.deleteMany({ where: { id: { in: createdInviteIds } } });
+    } catch (e) {
+      console.error('cleanup error', e);
+    }
+    await prisma.$disconnect();
+  });
+
+  const createInvite = async (overrides: Record<string, unknown> = {}) => {
+    const res = await api()
+      .post('/api/invites')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ email: inviteEmail('default'), firstName: 'Ada', lastName: 'Lovelace', role: 'DOCTOR', ...overrides });
+    if (res.body?.data?.invite?.id) createdInviteIds.push(res.body.data.invite.id);
+    return res;
+  };
+
+  it('only lets admins invite staff and refuses invalid or existing accounts', async () => {
+    const forbidden = await api().post('/api/invites').set('Authorization', `Bearer ${doctorToken}`)
+      .send({ email: inviteEmail('forbidden'), firstName: 'A', lastName: 'B', role: 'DOCTOR' });
+    expect(forbidden.status).toBe(403);
+
+    const anonymous = await api().post('/api/invites').send({ email: inviteEmail('anon'), firstName: 'A', lastName: 'B', role: 'DOCTOR' });
+    expect(anonymous.status).toBe(401);
+
+    const badEmail = await createInvite({ email: 'not-an-email' });
+    expect(badEmail.status).toBe(400);
+
+    const patientRole = await createInvite({ email: inviteEmail('patient'), role: 'PATIENT' });
+    expect(patientRole.status).toBe(400);
+
+    const existing = await createInvite({ email: 'dr.smith@emr.health' });
+    expect(existing.status).toBe(409);
+  });
+
+  it('creates an invite link without storing the raw token or exposing a password', async () => {
+    const email = inviteEmail('create');
+    const res = await createInvite({ email });
+    expect(res.status).toBe(201);
+    expect(res.body.data.invite).toMatchObject({ email, role: 'DOCTOR', status: 'PENDING' });
+    expect(res.body.data.inviteUrl).toContain('/accept-invite?token=');
+    expect(res.body.data.invite.password).toBeUndefined();
+    expect(res.body.data.invite.tokenHash).toBeUndefined();
+
+    const token = tokenFromUrl(res.body.data.inviteUrl);
+    const stored = await prisma.invite.findUniqueOrThrow({ where: { id: res.body.data.invite.id } });
+    expect(stored.tokenHash).not.toBe(token);
+    expect(stored.tokenHash).toHaveLength(64);
+
+    const details = await api().get(`/api/invites/token/${token}`);
+    expect(details.status).toBe(200);
+    expect(details.body.data.invite).toMatchObject({ email, role: 'DOCTOR', firstName: 'Ada', lastName: 'Lovelace' });
+    expect(details.body.data.invite.tokenHash).toBeUndefined();
+
+    const unknown = await api().get('/api/invites/token/not-a-real-token');
+    expect(unknown.status).toBe(404);
+  });
+
+  it('accepts an invite once: validates the password, creates the staff account and signs in', async () => {
+    const email = inviteEmail('accept');
+    const res = await createInvite({ email, role: 'DOCTOR' });
+    const token = tokenFromUrl(res.body.data.inviteUrl);
+
+    const mismatch = await api().post('/api/invites/accept').send({ token, password: 'StrongPass1!', confirmPassword: 'OtherPass1!' });
+    expect(mismatch.status).toBe(400);
+
+    const weak = await api().post('/api/invites/accept').send({ token, password: 'weak', confirmPassword: 'weak' });
+    expect(weak.status).toBe(400);
+
+    const accepted = await api().post('/api/invites/accept').send({ token, password: 'StrongPass1!', confirmPassword: 'StrongPass1!' });
+    expect(accepted.status).toBe(201);
+    createdUserIds.push(accepted.body.data.user.id);
+    expect(accepted.body.data.user).toMatchObject({ email, role: 'DOCTOR', firstName: 'Ada', lastName: 'Lovelace' });
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { email }, include: { doctorProfile: true, sessions: true } });
+    expect(user.doctorProfile).not.toBeNull();
+    expect(user.createdBy).toBeTruthy();
+    expect(user.sessions).toHaveLength(0);
+
+    const signIn = await api().post('/api/auth/login').send({ email, password: 'StrongPass1!' });
+    expect(signIn.status).toBe(200);
+    expect(signIn.body.data.user.role).toBe('DOCTOR');
+
+    const stored = await prisma.invite.findUniqueOrThrow({ where: { id: res.body.data.invite.id } });
+    expect(stored.status).toBe('ACCEPTED');
+    expect(stored.acceptedAt).not.toBeNull();
+
+    const reused = await api().post('/api/invites/accept').send({ token, password: 'AnotherPass2@', confirmPassword: 'AnotherPass2@' });
+    expect(reused.status).toBe(410);
+    expect((await api().get(`/api/invites/token/${token}`)).status).toBe(404);
+
+    const list = await api().get('/api/invites').set('Authorization', `Bearer ${adminToken}`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.invites.find((i: any) => i.id === res.body.data.invite.id)).toMatchObject({ status: 'ACCEPTED' });
+  });
+
+  it('lets only one of two simultaneous accepts create an account', async () => {
+    const email = inviteEmail('race');
+    const res = await createInvite({ email, role: 'NURSE' });
+    const token = tokenFromUrl(res.body.data.inviteUrl);
+
+    const [a, b] = await Promise.all([
+      api().post('/api/invites/accept').send({ token, password: 'StrongPass1!', confirmPassword: 'StrongPass1!' }),
+      api().post('/api/invites/accept').send({ token, password: 'StrongPass2@', confirmPassword: 'StrongPass2@' }),
+    ]);
+    const statuses = [a.status, b.status].sort();
+    expect(statuses).toEqual([201, 410]);
+
+    const winner = a.status === 201 ? a : b;
+    createdUserIds.push(winner.body.data.user.id);
+    const users = await prisma.user.findMany({ where: { email } });
+    expect(users).toHaveLength(1);
+    expect(winner.body.data.user.role).toBe('NURSE');
+  });
+
+  it('revokes pending invites and resends replace the previous link', async () => {
+    const toRevoke = await createInvite({ email: inviteEmail('revoke'), role: 'FRONT_DESK' });
+    const revokeToken = tokenFromUrl(toRevoke.body.data.inviteUrl);
+    const revoked = await api().post(`/api/invites/${toRevoke.body.data.invite.id}/revoke`).set('Authorization', `Bearer ${adminToken}`);
+    expect(revoked.status).toBe(200);
+    expect((await api().get(`/api/invites/token/${revokeToken}`)).status).toBe(404);
+    expect((await api().post('/api/invites/accept').send({ token: revokeToken, password: 'StrongPass1!', confirmPassword: 'StrongPass1!' })).status).toBe(410);
+    expect((await api().post(`/api/invites/${toRevoke.body.data.invite.id}/revoke`).set('Authorization', `Bearer ${adminToken}`)).status).toBe(409);
+
+    const toResend = await createInvite({ email: inviteEmail('resend'), role: 'LAB_TECHNICIAN' });
+    const oldToken = tokenFromUrl(toResend.body.data.inviteUrl);
+    const resent = await api().post(`/api/invites/${toResend.body.data.invite.id}/resend`).set('Authorization', `Bearer ${adminToken}`);
+    expect(resent.status).toBe(200);
+    const newToken = tokenFromUrl(resent.body.data.inviteUrl);
+    expect(newToken).not.toBe(oldToken);
+    expect((await api().get(`/api/invites/token/${oldToken}`)).status).toBe(404);
+
+    const accepted = await api().post('/api/invites/accept').send({ token: newToken, password: 'StrongPass1!', confirmPassword: 'StrongPass1!' });
+    expect(accepted.status).toBe(201);
+    createdUserIds.push(accepted.body.data.user.id);
+    expect(accepted.body.data.user.role).toBe('LAB_TECHNICIAN');
+  });
+
+  it('treats expired invites as unusable and only honours the newest invite per email', async () => {
+    const expiredEmail = inviteEmail('expired');
+    const expired = await createInvite({ email: expiredEmail, role: 'ADMIN' });
+    const expiredToken = tokenFromUrl(expired.body.data.inviteUrl);
+    await prisma.invite.update({ where: { id: expired.body.data.invite.id }, data: { expiresAt: new Date(Date.now() - 60_000) } });
+    expect((await api().get(`/api/invites/token/${expiredToken}`)).status).toBe(404);
+    expect((await api().post('/api/invites/accept').send({ token: expiredToken, password: 'StrongPass1!', confirmPassword: 'StrongPass1!' })).status).toBe(410);
+    const list = await api().get('/api/invites').set('Authorization', `Bearer ${adminToken}`);
+    expect(list.body.data.invites.find((i: any) => i.id === expired.body.data.invite.id).status).toBe('EXPIRED');
+
+    const email = inviteEmail('supersede');
+    const first = await createInvite({ email, role: 'NURSE' });
+    const second = await createInvite({ email, role: 'NURSE' });
+    expect((await api().get(`/api/invites/token/${tokenFromUrl(first.body.data.inviteUrl)}`)).status).toBe(404);
+    expect((await api().get(`/api/invites/token/${tokenFromUrl(second.body.data.inviteUrl)}`)).status).toBe(200);
+  });
+});
