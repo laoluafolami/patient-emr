@@ -138,7 +138,8 @@ model Session {
 model PatientProfile {
   id               String   @id @default(cuid())
   userId           String   @unique
-  patientId        String   @unique @default(cuid())
+  // Short sequential chart ID (P-0001…), allocated by src/utils/patientId.ts
+  patientId        String   @unique
   bloodType        String?
   allergies        String?
   emergencyContact String?

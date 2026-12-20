@@ -98,6 +98,7 @@ describe('Front desk check-in, triage, consultation and lab workflow', () => {
     expect(res.body.data.visit.status).toBe('WAITING');
     expect(res.body.data.patient.patientProfile.hmoProvider).toBe('Hygeia HMO');
     expect(res.body.data.patient.patientProfile.hmoMemberId).toBe('HYG-99881');
+    expect(res.body.data.patient.patientProfile.patientId).toMatch(/^P-\d{4,}$/);
     createdPatientId = res.body.data.patient.id;
     visitId = res.body.data.visit.id;
     createdVisitIds.push(visitId);
@@ -116,6 +117,27 @@ describe('Front desk check-in, triage, consultation and lab workflow', () => {
       .set(auth(tokens.frontdesk))
       .send({ firstName: 'Future', lastName: 'Baby', dateOfBirth: '2999-01-01' });
     expect(futureDob.status).toBe(400);
+  });
+
+  it('gives each new patient a short, unique chart ID', async () => {
+    const register = (firstName: string, lastName: string) =>
+      api().post('/api/visits/patients').set(auth(tokens.frontdesk)).send({ firstName, lastName });
+    const first = await register('Chart', 'IdOne');
+    const second = await register('Chart', 'IdTwo');
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    const idOne = first.body.data.patient.patientProfile.patientId as string;
+    const idTwo = second.body.data.patient.patientProfile.patientId as string;
+    expect(idOne).toMatch(/^P-\d{4,}$/);
+    expect(idTwo).toMatch(/^P-\d{4,}$/);
+    expect(idOne).not.toBe(idTwo);
+    expect(Number(idTwo.slice(2))).toBeGreaterThan(Number(idOne.slice(2)));
+
+    const userIds = [first.body.data.patient.id as string, second.body.data.patient.id as string];
+    await prisma.visit.deleteMany({ where: { patientId: { in: userIds } } });
+    await prisma.activityLog.deleteMany({ where: { userId: { in: userIds } } });
+    await prisma.patientProfile.deleteMany({ where: { userId: { in: userIds } } });
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   });
 
   it('rejects registration by roles without reception rights', async () => {

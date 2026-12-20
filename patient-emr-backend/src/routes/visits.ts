@@ -13,6 +13,7 @@ import {
   requireString,
   startOfDay,
 } from '../utils/clinical';
+import { nextPatientId } from '../utils/patientId';
 import { resolvePatientAccess } from '../utils/access';
 
 const router = Router();
@@ -255,6 +256,7 @@ router.post('/patients', reception, async (req: Request, res: Response, next: Ne
     const password = await bcrypt.hash(randomBytes(24).toString('hex'), 10);
 
     const { patient, visit } = await prisma.$transaction(async (tx) => {
+      const patientId = await nextPatientId(tx);
       const created = await tx.user.create({
         data: {
           email,
@@ -267,6 +269,7 @@ router.post('/patients', reception, async (req: Request, res: Response, next: Ne
           createdBy: req.user!.userId,
           patientProfile: {
             create: {
+              patientId,
               hmoProvider,
               hmoPlan,
               hmoMemberId,

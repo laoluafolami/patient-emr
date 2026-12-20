@@ -2,6 +2,7 @@ import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import app from '../app';
 import prisma from '../lib/prisma';
+import { nextPatientId } from '../utils/patientId';
 
 const api = () => request(app);
 const login = (email: string, password: string) => api().post('/api/auth/login').send({ email, password });
@@ -28,7 +29,7 @@ describe('Admin settings are enforced by the backend', () => {
 
     const hash = await bcrypt.hash(password, 10);
     const patient = await prisma.user.create({
-      data: { email: patientEmail, password: hash, firstName: 'Settings', lastName: 'Patient', role: 'PATIENT', patientProfile: { create: {} } },
+      data: { email: patientEmail, password: hash, firstName: 'Settings', lastName: 'Patient', role: 'PATIENT', patientProfile: { create: { patientId: await nextPatientId() } } },
     });
     const doctor = await prisma.user.create({
       data: { email: doctorEmail, password: hash, firstName: 'Settings', lastName: 'Doctor', role: 'DOCTOR', doctorProfile: { create: {} } },

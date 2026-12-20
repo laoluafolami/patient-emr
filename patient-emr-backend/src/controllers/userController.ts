@@ -7,6 +7,7 @@ import { generateSecureToken } from '../utils/jwt';
 import { sendEmail, emailTemplates } from '../utils/email';
 import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
+import { nextPatientId } from '../utils/patientId';
 
 /**
  * POST /api/users
@@ -52,6 +53,7 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
 
     // Create user with role-specific profile
     const normalizedRole = role.toUpperCase() as PrismaUserRole;
+    const patientChartId = normalizedRole === PrismaUserRole.PATIENT ? await nextPatientId() : null;
 
     const user = await prisma.user.create({
       data: {
@@ -65,7 +67,7 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
         createdBy: req.user?.userId,
         // Create role-specific profile
         ...(normalizedRole === PrismaUserRole.PATIENT && {
-          patientProfile: { create: {} },
+          patientProfile: { create: { patientId: patientChartId! } },
         }),
         ...(normalizedRole === PrismaUserRole.DOCTOR && {
           doctorProfile: { create: {} },

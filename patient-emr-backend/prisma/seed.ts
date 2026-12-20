@@ -7,6 +7,7 @@
 
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { nextPatientId } from '../src/utils/patientId';
 
 const prisma = new PrismaClient();
 
@@ -169,7 +170,7 @@ async function main() {
       data: {
         email, password: demoPasswordPatient, firstName, lastName, role: 'PATIENT', status: 'ACTIVE', emailVerified: true,
         phone, dateOfBirth: new Date(dateOfBirth),
-        patientProfile: { create: { ...profile, patientId: `P-${Math.floor(1000 + Math.random() * 8999)}` } },
+        patientProfile: { create: { ...profile, patientId: await nextPatientId(prisma) } },
       },
       include: { patientProfile: true },
     });
