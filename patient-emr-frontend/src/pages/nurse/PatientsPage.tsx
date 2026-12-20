@@ -51,6 +51,7 @@ export const NursePatientsPage: React.FC = () => {
   const latest = overview?.latestVitals || overview?.vitals?.[0] || null;
   const activeMeds = (overview?.prescriptions || []).filter((rx) => rx.isActive);
   const recentRecords = (overview?.records || []).slice(0, 3);
+  const recentConsultations = (overview?.consultations || []).slice(0, 3);
 
   return (
     <PageTransition>
@@ -191,6 +192,25 @@ export const NursePatientsPage: React.FC = () => {
                       <li key={r.id} className="text-sm">
                         <p className="font-medium text-neutral-800 dark:text-neutral-100">{r.chiefComplaint || 'Record'}</p>
                         <p className="text-xs text-neutral-500 dark:text-neutral-400">{formatDate(r.recordedAt)}{r.observations ? ` · ${r.observations}` : ''}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-neutral-100 dark:border-neutral-800 p-3">
+                <p className="text-xs font-semibold text-neutral-700 dark:text-neutral-200 mb-2">Recent consultations</p>
+                {recentConsultations.length === 0 ? (
+                  <p className="text-xs text-neutral-400">No consultations yet.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {recentConsultations.map((c) => (
+                      <li key={c.id} className="text-sm">
+                        <p className="font-medium text-neutral-800 dark:text-neutral-100">{c.diagnosis || c.chiefComplaint || 'Consultation'}</p>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                          {formatDate(c.startedAt || c.createdAt)} · {fullName(c.doctorProfile?.user, 'Care team')}
+                          {c.status === 'completed' ? '' : ' · in progress'}
+                        </p>
                       </li>
                     ))}
                   </ul>

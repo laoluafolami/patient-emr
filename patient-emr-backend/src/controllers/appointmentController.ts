@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import prisma from '../lib/prisma';
 import { ApiError } from '../middleware/errorHandler';
 import { AppointmentStatus } from '@prisma/client';
+import { loadSettings } from '../utils/settings';
 
 /**
  * POST /api/appointments
@@ -37,13 +38,33 @@ export const createAppointment = async (req: Request, res: Response, next: NextF
       throw new ApiError(404, 'Patient not found');
     }
 
+    // Clinic booking rules configured in Admin Settings.
+    const { appointmentDuration, maxPerDay, advanceBookingDays } = await loadSettings();
+    const scheduled = new Date(scheduledAt);
+    if (Number.isNaN(scheduled.getTime())) {
+      throw new ApiError(400, 'Invalid scheduled time');
+    }
+    if (scheduled.getTime() > Date.now() + advanceBookingDays * 86400000) {
+      throw new ApiError(400, `Appointments can only be booked up to ${advanceBookingDays} days ahead.`);
+    }
+    const dayStart = new Date(scheduled);
+    dayStart.setHours(0, 0, 0, 0);
+    const dayEnd = new Date(scheduled);
+    dayEnd.setHours(23, 59, 59, 999);
+    const bookedThatDay = await prisma.appointment.count({
+      where: { doctorId, status: { not: 'CANCELLED' }, scheduledAt: { gte: dayStart, lte: dayEnd } },
+    });
+    if (bookedThatDay >= maxPerDay) {
+      throw new ApiError(409, `This doctor is fully booked on that day (limit ${maxPerDay} appointments).`);
+    }
+
     // Create appointment
     const appointment = await prisma.appointment.create({
       data: {
         patientId,
         doctorId,
-        scheduledAt: new Date(scheduledAt),
-        duration: duration || 30,
+        scheduledAt: scheduled,
+        duration: duration || appointmentDuration,
         reason,
         notes,
         status: AppointmentStatus.SCHEDULED,

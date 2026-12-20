@@ -3,47 +3,28 @@ import { useReducedMotion } from 'framer-motion';
 import { useApi } from '../../hooks/useApi';
 import { SystemMonitorData, SystemSettingValues, apiMessage, settingsService, systemService } from '../../services/emrService';
 import { useToast, ToastContainer } from '../../components/Toast';
-import {
-  AnimatePresence,
-  ErrorPanel,
-  motion,
-  PageLoader,
-  PageTransition,
-  Reveal,
-} from '../../components/motion';
+import { AnimatePresence, ErrorPanel, motion, PageLoader, PageTransition, Reveal } from '../../components/motion';
 
-const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }> = ({
-  checked,
-  onChange,
-  disabled,
+type NumericKey = keyof SystemSettingValues;
+
+const FIELDS: Record<NumericKey, { label: string; hint: string; unit: string; min: number; max: number }> = {
+  appointmentDuration: { label: 'Appointment Duration', hint: 'Default length of a booking and slot spacing', unit: 'min', min: 5, max: 240 },
+  maxPerDay: { label: 'Max Appointments per Day', hint: 'Daily booking cap per doctor', unit: 'per day', min: 1, max: 200 },
+  advanceBookingDays: { label: 'Advance Booking Window', hint: 'How far ahead patients may book', unit: 'days', min: 1, max: 365 },
+  sessionTimeout: { label: 'Session Timeout', hint: 'Users are signed out after this much inactivity', unit: 'min', min: 5, max: 720 },
+  maxLoginAttempts: { label: 'Max Failed Login Attempts', hint: 'Account locks for 15 minutes after this many failures', unit: 'attempts', min: 1, max: 20 },
+};
+
+const SectionCard: React.FC<{ title: string; description: string; icon: string; gradient: string; children: React.ReactNode }> = ({
+  title,
+  description,
+  icon,
+  gradient,
+  children,
 }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    disabled={disabled}
-    onClick={() => onChange(!checked)}
-    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-orange-500/40 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${
-      checked ? 'bg-orange-500' : 'bg-neutral-300 dark:bg-neutral-600'
-    }`}
-  >
-    <span
-      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-md transition-transform duration-200 ${
-        checked ? 'translate-x-6' : 'translate-x-1'
-      }`}
-    />
-  </button>
-);
-
-const SectionCard: React.FC<{
-  title: string;
-  description: string;
-  icon: string;
-  children: React.ReactNode;
-}> = ({ title, description, icon, children }) => (
   <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-6 shadow-elevation-1">
     <div className="flex items-start gap-3 mb-5">
-      <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500 to-amber-400 flex items-center justify-center text-white text-lg flex-shrink-0">
+      <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${gradient} flex items-center justify-center text-white text-lg flex-shrink-0`}>
         {icon}
       </div>
       <div>
@@ -55,27 +36,51 @@ const SectionCard: React.FC<{
   </div>
 );
 
-const FieldRow: React.FC<{ label: string; hint?: string; children: React.ReactNode }> = ({
-  label,
-  hint,
-  children,
-}) => (
-  <div className="flex items-center justify-between gap-4">
-    <div className="flex-1 min-w-0">
-      <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{label}</p>
-      {hint && <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{hint}</p>}
-    </div>
-    <div className="flex-shrink-0">{children}</div>
-  </div>
-);
-
-const Divider = () => <div className="border-t border-neutral-100 dark:border-neutral-800" />;
-
-const selCls =
-  'px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 focus:border-orange-400 transition-all';
-
-const numCls =
-  'w-24 px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 focus:border-orange-400 transition-all text-right';
+const NumberRow: React.FC<{
+  field: NumericKey;
+  value: number;
+  onChange: (key: NumericKey, value: number) => void;
+  last?: boolean;
+}> = ({ field, value, onChange, last }) => {
+  const meta = FIELDS[field];
+  const invalid = value < meta.min || value > meta.max;
+  return (
+    <>
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{meta.label}</p>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{meta.hint}</p>
+          <AnimatePresence>
+            {invalid && (
+              <motion.p
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="text-xs font-medium text-rose-600 dark:text-rose-400 mt-1"
+              >
+                Enter a value between {meta.min} and {meta.max}.
+              </motion.p>
+            )}
+          </AnimatePresence>
+        </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <input
+            type="number"
+            min={meta.min}
+            max={meta.max}
+            value={Number.isNaN(value) ? '' : value}
+            onChange={(e) => onChange(field, e.target.value === '' ? NaN : Number(e.target.value))}
+            className={`w-24 px-3 py-2 rounded-xl border bg-neutral-50 dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 focus:border-orange-400 transition-all text-right ${
+              invalid ? 'border-rose-400 dark:border-rose-500' : 'border-neutral-200 dark:border-neutral-700'
+            }`}
+          />
+          <span className="text-sm text-neutral-500 dark:text-neutral-400 w-16">{meta.unit}</span>
+        </div>
+      </div>
+      {!last && <div className="border-t border-neutral-100 dark:border-neutral-800" />}
+    </>
+  );
+};
 
 const formatGeneratedAt = (iso?: string): string => {
   if (!iso) return '—';
@@ -84,16 +89,10 @@ const formatGeneratedAt = (iso?: string): string => {
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
-const asNumber = (raw: string): number => {
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : 0;
-};
-
 export const SettingsPage: React.FC = () => {
   const reduce = useReducedMotion();
   const toast = useToast();
   const { data, loading, error, reload } = useApi<SystemSettingValues>(() => settingsService.get(), []);
-  // Supplementary read-only info for the System Information card; failure here never blocks settings.
   const monitorApi = useApi<SystemMonitorData>(() => systemService.monitor(), []);
   const monitor = monitorApi.data;
 
@@ -113,14 +112,16 @@ export const SettingsPage: React.FC = () => {
     [settings, saved],
   );
 
-  const set = <K extends keyof SystemSettingValues>(key: K, value: SystemSettingValues[K]) =>
+  const hasInvalid = !!settings && (Object.keys(FIELDS) as NumericKey[]).some((k) => {
+    const v = settings[k];
+    return !Number.isFinite(v) || v < FIELDS[k].min || v > FIELDS[k].max;
+  });
+
+  const setField = (key: NumericKey, value: number) =>
     setSettings((prev) => (prev ? { ...prev, [key]: value } : prev));
 
-  const setNum = (key: 'appointmentDuration' | 'maxPerDay' | 'advanceBookingDays' | 'sessionTimeout' | 'maxLoginAttempts' | 'passwordExpiryDays' | 'labResultsRetention' | 'activityLogsRetention', raw: string) =>
-    set(key, asNumber(raw));
-
   const handleSave = async () => {
-    if (!settings || !isDirty || saveState === 'saving') return;
+    if (!settings || !isDirty || hasInvalid || saveState === 'saving') return;
     setSaveState('saving');
     try {
       const res = await settingsService.update(settings);
@@ -131,7 +132,6 @@ export const SettingsPage: React.FC = () => {
       toast.success(res?.message || 'Settings saved successfully.');
       window.setTimeout(() => setSaveState('idle'), 2500);
       void reload();
-      if (monitorApi.error) void monitorApi.reload();
     } catch (err) {
       setSaveState('idle');
       toast.error(apiMessage(err, 'Failed to save settings.'));
@@ -175,12 +175,16 @@ export const SettingsPage: React.FC = () => {
     <PageTransition className="space-y-6">
       {/* Header */}
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-orange-500 to-amber-400 p-6 text-white shadow-elevation-3">
-        <div className="absolute -top-8 -right-8 w-40 h-40 rounded-full bg-white/10 blur-2xl" />
+        <motion.div
+          className="absolute -top-8 -right-8 w-40 h-40 rounded-full bg-white/10 blur-2xl"
+          animate={reduce ? undefined : { scale: [1, 1.15, 1], opacity: [0.7, 1, 0.7] }}
+          transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
+        />
         <div className="relative flex items-center justify-between flex-wrap gap-4">
           <div>
             <p className="text-orange-100 text-sm font-medium mb-1">Admin Portal ⚙️</p>
             <h1 className="text-2xl font-bold font-headline">System Settings</h1>
-            <p className="text-orange-100 text-sm mt-1">Configure platform-wide behaviour and policies</p>
+            <p className="text-orange-100 text-sm mt-1">Booking and security rules the server enforces immediately</p>
           </div>
           <div className="flex items-center gap-3">
             <AnimatePresence>
@@ -207,190 +211,34 @@ export const SettingsPage: React.FC = () => {
             </AnimatePresence>
             <button
               onClick={handleSave}
-              disabled={saveState === 'saving' || !isDirty}
+              disabled={saveState === 'saving' || !isDirty || hasInvalid}
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-orange-600 bg-white hover:bg-orange-50 shadow-elevation-2 transition-all hover:scale-[1.03] disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              {saveState === 'saving' ? (
-                <>
-                  <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  Saving...
-                </>
-              ) : saveState === 'saved' ? (
-                <>
-                  <svg className="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                  </svg>
-                  Saved!
-                </>
-              ) : (
-                <>
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" />
-                  </svg>
-                  Save Changes
-                </>
-              )}
+              {saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved ✓' : 'Save Changes'}
             </button>
           </div>
         </div>
       </div>
 
-      {error && <ErrorPanel message={error} onRetry={() => { void reload(); }} />}
+      <div className="grid lg:grid-cols-2 gap-6">
+        <Reveal delay={0.05}>
+          <SectionCard title="Clinic & Appointments" description="Applied to new bookings and slot availability" icon="📅" gradient="from-orange-500 to-amber-400">
+            <NumberRow field="appointmentDuration" value={settings.appointmentDuration} onChange={setField} />
+            <NumberRow field="maxPerDay" value={settings.maxPerDay} onChange={setField} />
+            <NumberRow field="advanceBookingDays" value={settings.advanceBookingDays} onChange={setField} last />
+          </SectionCard>
+        </Reveal>
 
-      {/* Appointment Settings */}
-      <Reveal>
-        <SectionCard title="Appointment Settings" description="Control scheduling rules and booking windows" icon="📅">
-          <FieldRow label="Default Duration" hint="Duration applied to new appointments">
-            <select value={settings.appointmentDuration} onChange={(e) => setNum('appointmentDuration', e.target.value)} className={selCls}>
-              <option value={15}>15 minutes</option>
-              <option value={30}>30 minutes</option>
-              <option value={45}>45 minutes</option>
-              <option value={60}>60 minutes</option>
-            </select>
-          </FieldRow>
-          <Divider />
-          <FieldRow label="Max Appointments Per Day" hint="Per doctor, per calendar day">
-            <input
-              type="number"
-              min={1}
-              max={100}
-              value={settings.maxPerDay}
-              onChange={(e) => setNum('maxPerDay', e.target.value)}
-              className={numCls}
-            />
-          </FieldRow>
-          <Divider />
-          <FieldRow label="Advance Booking Window" hint="How many days ahead patients can book">
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={1}
-                max={365}
-                value={settings.advanceBookingDays}
-                onChange={(e) => setNum('advanceBookingDays', e.target.value)}
-                className={numCls}
-              />
-              <span className="text-sm text-neutral-500 dark:text-neutral-400">days</span>
-            </div>
-          </FieldRow>
-        </SectionCard>
-      </Reveal>
-
-      {/* Security Settings */}
-      <Reveal>
-        <SectionCard title="Security Settings" description="Authentication and access control policies" icon="🔐">
-          <FieldRow label="Session Timeout" hint="Idle time before automatic logout">
-            <select value={settings.sessionTimeout} onChange={(e) => setNum('sessionTimeout', e.target.value)} className={selCls}>
-              <option value={15}>15 minutes</option>
-              <option value={30}>30 minutes</option>
-              <option value={60}>60 minutes</option>
-              <option value={120}>2 hours</option>
-              <option value={480}>8 hours</option>
-            </select>
-          </FieldRow>
-          <Divider />
-          <FieldRow label="Max Login Attempts" hint="Account locks after this many failures">
-            <input
-              type="number"
-              min={1}
-              max={20}
-              value={settings.maxLoginAttempts}
-              onChange={(e) => setNum('maxLoginAttempts', e.target.value)}
-              className={numCls}
-            />
-          </FieldRow>
-          <Divider />
-          <FieldRow label="Password Expiry" hint="Days before users must change password">
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={0}
-                max={365}
-                value={settings.passwordExpiryDays}
-                onChange={(e) => setNum('passwordExpiryDays', e.target.value)}
-                className={numCls}
-              />
-              <span className="text-sm text-neutral-500 dark:text-neutral-400">days</span>
-            </div>
-          </FieldRow>
-          <Divider />
-          <FieldRow label="Require Two-Factor Authentication" hint="Enforce 2FA for all staff accounts">
-            <Toggle checked={settings.require2FA} onChange={(v) => set('require2FA', v)} />
-          </FieldRow>
-        </SectionCard>
-      </Reveal>
-
-      {/* Notification Settings */}
-      <Reveal>
-        <SectionCard title="Notification Settings" description="Control which alerts and emails are sent" icon="🔔">
-          <FieldRow label="Email Notifications" hint="Send transactional emails to users">
-            <Toggle checked={settings.emailNotifications} onChange={(v) => set('emailNotifications', v)} />
-          </FieldRow>
-          <Divider />
-          <FieldRow label="Appointment Reminders" hint="Remind patients 24h before appointments">
-            <Toggle
-              checked={settings.appointmentReminders}
-              onChange={(v) => set('appointmentReminders', v)}
-              disabled={!settings.emailNotifications}
-            />
-          </FieldRow>
-          <Divider />
-          <FieldRow label="Lab Result Alerts" hint="Notify patients when results are ready">
-            <Toggle
-              checked={settings.labResultAlerts}
-              onChange={(v) => set('labResultAlerts', v)}
-              disabled={!settings.emailNotifications}
-            />
-          </FieldRow>
-          <Divider />
-          <FieldRow label="System Alerts" hint="Critical system events sent to admins">
-            <Toggle checked={settings.systemAlerts} onChange={(v) => set('systemAlerts', v)} />
-          </FieldRow>
-        </SectionCard>
-      </Reveal>
-
-      {/* Data Retention */}
-      <Reveal>
-        <SectionCard title="Data Retention" description="How long records are kept before archiving" icon="🗂️">
-          <FieldRow label="Lab Results Retention" hint="Years to retain lab result records">
-            <select value={settings.labResultsRetention} onChange={(e) => setNum('labResultsRetention', e.target.value)} className={selCls}>
-              <option value={3}>3 years</option>
-              <option value={5}>5 years</option>
-              <option value={7}>7 years</option>
-              <option value={10}>10 years</option>
-            </select>
-          </FieldRow>
-          <Divider />
-          <FieldRow label="Activity Logs Retention" hint="Days to keep audit log entries">
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={30}
-                max={365}
-                value={settings.activityLogsRetention}
-                onChange={(e) => setNum('activityLogsRetention', e.target.value)}
-                className={numCls}
-              />
-              <span className="text-sm text-neutral-500 dark:text-neutral-400">days</span>
-            </div>
-          </FieldRow>
-          <Divider />
-          <FieldRow label="Backup Frequency" hint="How often automated backups run">
-            <select value={settings.backupFrequency} onChange={(e) => set('backupFrequency', e.target.value)} className={selCls}>
-              <option value="hourly">Hourly</option>
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
-            </select>
-          </FieldRow>
-        </SectionCard>
-      </Reveal>
+        <Reveal delay={0.12}>
+          <SectionCard title="Security" description="Applied to logins and active sessions" icon="🛡️" gradient="from-rose-500 to-orange-400">
+            <NumberRow field="sessionTimeout" value={settings.sessionTimeout} onChange={setField} />
+            <NumberRow field="maxLoginAttempts" value={settings.maxLoginAttempts} onChange={setField} last />
+          </SectionCard>
+        </Reveal>
+      </div>
 
       {/* System Information */}
-      <Reveal>
+      <Reveal delay={0.18}>
         <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-6 shadow-elevation-1">
           <div className="flex items-start gap-3 mb-5">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-neutral-400 to-neutral-500 flex items-center justify-center text-white text-lg flex-shrink-0">
@@ -428,7 +276,9 @@ export const SettingsPage: React.FC = () => {
           >
             <div className="flex items-center gap-2">
               <span className={`w-2 h-2 rounded-full bg-yellow-400 ${reduce ? '' : 'animate-pulse'}`} />
-              <span className="text-sm font-medium">You have unsaved changes</span>
+              <span className="text-sm font-medium">
+                {hasInvalid ? 'Fix the highlighted values before saving' : 'You have unsaved changes'}
+              </span>
             </div>
             <div className="flex items-center gap-3">
               <button
@@ -439,20 +289,10 @@ export const SettingsPage: React.FC = () => {
               </button>
               <button
                 onClick={handleSave}
-                disabled={saveState === 'saving'}
+                disabled={saveState === 'saving' || hasInvalid}
                 className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-neutral-900 bg-white hover:bg-orange-50 shadow-elevation-2 transition-all disabled:opacity-60"
               >
-                {saveState === 'saving' ? (
-                  <>
-                    <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                    </svg>
-                    Saving...
-                  </>
-                ) : (
-                  'Save Changes'
-                )}
+                {saveState === 'saving' ? 'Saving...' : 'Save Changes'}
               </button>
             </div>
           </motion.div>

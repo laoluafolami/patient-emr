@@ -7,8 +7,7 @@ import { validateEmail, validatePassword, sanitizeString } from '../utils/valida
 import { sendEmail, emailTemplates } from '../utils/email';
 import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
-
-const SESSION_DURATION_HOURS = 8; // 8-hour sessions
+import { loadSettings, LOCKOUT_MINUTES } from '../utils/settings';
 
 /**
  * POST /api/auth/login
@@ -47,15 +46,37 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       throw new ApiError(403, 'Your account has been suspended. Please contact your administrator.');
     }
 
+    const { maxLoginAttempts, sessionTimeout } = await loadSettings();
+
+    // Lockout window after too many failed attempts (admins configure maxLoginAttempts).
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      const mins = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
+      throw new ApiError(429, `Too many failed login attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`);
+    }
+
     // Verify password
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
-      await logActivity(undefined, 'LOGIN_FAILED', 'auth', user.id, { email: user.email }, req);
+      const attempts = user.failedLoginAttempts + 1;
+      const lock = attempts >= maxLoginAttempts;
+      await prisma.user.update({
+        where: { id: user.id },
+        data: lock
+          ? { failedLoginAttempts: 0, lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60000) }
+          : { failedLoginAttempts: attempts },
+      });
+      await logActivity(undefined, lock ? 'ACCOUNT_LOCKED' : 'LOGIN_FAILED', 'auth', user.id, { email: user.email, attempts }, req);
+      if (lock) {
+        throw new ApiError(429, `Too many failed login attempts. Account locked for ${LOCKOUT_MINUTES} minutes.`);
+      }
       throw new ApiError(401, 'Invalid email or password.');
     }
 
     // Invalidate any existing sessions for this user (single session enforcement)
     await prisma.session.deleteMany({ where: { userId: user.id } });
+    if (user.failedLoginAttempts !== 0 || user.lockedUntil) {
+      await prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: 0, lockedUntil: null } });
+    }
 
     // Create new session
     const token = generateToken({
@@ -64,8 +85,8 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       role: user.role as PrismaUserRole,
     });
 
-    const expiresAt = new Date();
-    expiresAt.setHours(expiresAt.getHours() + SESSION_DURATION_HOURS);
+    // Sessions expire after the admin-configured timeout (minutes).
+    const expiresAt = new Date(Date.now() + sessionTimeout * 60 * 1000);
 
     await prisma.session.create({
       data: {

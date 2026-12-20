@@ -4,6 +4,7 @@ import { authenticate, doctorOnly } from '../middleware/auth';
 import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { resolvePatientUser, requireDoctorProfile, requireString } from '../utils/clinical';
+import { assertPatientAccess, carePatientProfileIds } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -37,15 +38,19 @@ const reportInclude = {
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const where: any = {};
+    const role = req.user!.role;
 
-    if (req.user!.role === 'PATIENT') {
+    if (role === 'PATIENT') {
       where.consultation = { patientProfile: { userId: req.user!.userId } };
-    } else if (req.user!.role === 'DOCTOR') {
-      const doctorProfile = await requireDoctorProfile(req.user!.userId);
-      where.doctorProfileId = doctorProfile.id;
+    } else if (role === 'DOCTOR' || role === 'NURSE') {
+      const careProfileIds = await carePatientProfileIds(req.user!.userId, role);
+      where.consultation = { patientProfileId: { in: careProfileIds || [] } };
+    } else if (role !== 'ADMIN') {
+      throw new ApiError(403, 'You do not have permission to view reports.');
     }
-    if (req.query.patientId && req.user!.role !== 'PATIENT') {
+    if (req.query.patientId && role !== 'PATIENT') {
       const patient = await resolvePatientUser(String(req.query.patientId));
+      if (role !== 'ADMIN') await assertPatientAccess(req.user!.userId, role, patient.id);
       where.consultation = { patientProfileId: patient.patientProfile.id };
     }
 
@@ -80,6 +85,7 @@ router.post('/', doctorOnly, async (req: Request, res: Response, next: NextFunct
       consultationId = consultation.id;
     } else {
       const patient = await resolvePatientUser(String(req.body.patientId || ''));
+      await assertPatientAccess(req.user!.userId, req.user!.role, patient.id);
       const existing = await prisma.consultation.findFirst({
         where: {
           doctorProfileId: doctorProfile.id,

@@ -4,6 +4,7 @@ import { authenticate, doctorOnly } from '../middleware/auth';
 import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { resolvePatientUser, requireDoctorProfile, parseOptionalDate } from '../utils/clinical';
+import { assertPatientAccess, carePatientProfileIds, resolvePatientAccess } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -46,19 +47,28 @@ const assertEditable = (consultation: { status: string }) => {
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const where: any = {};
+    const role = req.user!.role;
 
-    if (req.user!.role === 'PATIENT') {
+    if (role === 'PATIENT') {
       const profile = await prisma.patientProfile.findUnique({ where: { userId: req.user!.userId } });
       if (!profile) throw new ApiError(404, 'Patient profile not found.');
       where.patientProfileId = profile.id;
       // Patients only see consultations their doctor has signed off.
       where.status = 'completed';
-    } else if (req.user!.role === 'DOCTOR') {
-      const doctorProfile = await requireDoctorProfile(req.user!.userId);
-      where.doctorProfileId = doctorProfile.id;
+    } else if (role === 'DOCTOR') {
+      await requireDoctorProfile(req.user!.userId);
+      // Every consultation for a patient in this doctor's care, whoever wrote it.
+      const careProfileIds = await carePatientProfileIds(req.user!.userId, role);
+      where.patientProfileId = { in: careProfileIds || [] };
+    } else if (role === 'NURSE') {
+      const careProfileIds = await carePatientProfileIds(req.user!.userId, role);
+      where.patientProfileId = { in: careProfileIds || [] };
+    } else if (role !== 'ADMIN') {
+      throw new ApiError(403, 'You do not have permission to view consultations.');
     }
-    if (req.query.patientId && req.user!.role !== 'PATIENT') {
+    if (req.query.patientId && role !== 'PATIENT') {
       const patient = await resolvePatientUser(String(req.query.patientId));
+      if (role !== 'ADMIN') await assertPatientAccess(req.user!.userId, role, patient.id);
       where.patientProfileId = patient.patientProfile.id;
     }
     if (req.query.status) where.status = String(req.query.status);
@@ -85,15 +95,13 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
     });
     if (!consultation) throw new ApiError(404, 'Consultation not found.');
 
-    if (req.user!.role === 'PATIENT') {
+    const role = req.user!.role;
+    if (role === 'PATIENT') {
       if (consultation.patientProfile.user.id !== req.user!.userId) {
         throw new ApiError(403, 'You do not have access to this consultation.');
       }
-    } else if (req.user!.role === 'DOCTOR') {
-      const doctorProfile = await requireDoctorProfile(req.user!.userId);
-      if (consultation.doctorProfile.user.id !== req.user!.userId && consultation.doctorProfileId !== doctorProfile.id) {
-        throw new ApiError(403, 'You do not have access to this consultation.');
-      }
+    } else if (!(await resolvePatientAccess(req.user!.userId, role, consultation.patientProfile.user.id))) {
+      throw new ApiError(403, 'You do not have access to this consultation.');
     }
 
     res.json({ success: true, data: { consultation } });

@@ -1,18 +1,28 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import prisma from '../lib/prisma';
-import { authenticate, medicalStaff, adminOnly } from '../middleware/auth';
+import { authenticate, medicalStaff, doctorOnly, adminOnly } from '../middleware/auth';
+import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
+import {
+  EMERGENCY_GRANT_MINUTES,
+  assertPatientAccess,
+  carePatientIds,
+  publicAccess,
+  resolvePatientAccess,
+} from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
 
-// Doctors and nurses can list patients
+// GET /api/patients — patients in the caller's care (admins see everyone)
 router.get('/', medicalStaff, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const search = req.query.search as string | undefined;
-    const limit = parseInt(req.query.limit as string || '100', 10);
+    const limit = parseInt((req.query.limit as string) || '100', 10);
 
     const where: any = { role: 'PATIENT', status: 'ACTIVE' };
+    const scopedIds = await carePatientIds(req.user!.userId, req.user!.role);
+    if (scopedIds !== null) where.id = { in: scopedIds };
     if (search) {
       where.OR = [
         { firstName: { contains: search, mode: 'insensitive' } },
@@ -38,6 +48,9 @@ router.get('/', medicalStaff, async (req: Request, res: Response, next: NextFunc
             allergies: true,
             emergencyContact: true,
             emergencyPhone: true,
+            hmoProvider: true,
+            hmoPlan: true,
+            hmoMemberId: true,
           },
         },
         _count: {
@@ -54,7 +67,175 @@ router.get('/', medicalStaff, async (req: Request, res: Response, next: NextFunc
   }
 });
 
-// GET /api/patients/:id/overview — full clinical snapshot for one patient
+// GET /api/patients/access-grants — admin view of emergency (break-glass) chart access
+router.get('/access-grants', adminOnly, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const grants = await prisma.patientAccessGrant.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: {
+        patient: { select: { id: true, firstName: true, lastName: true, patientProfile: { select: { patientId: true } } } },
+        grantedTo: { select: { id: true, firstName: true, lastName: true, doctorProfile: { select: { specialization: true } } } },
+      },
+    });
+    const now = Date.now();
+    const shaped = grants.map((g) => ({
+      ...g,
+      active: !g.revokedAt && g.expiresAt.getTime() > now,
+    }));
+    res.json({ success: true, data: { grants: shaped } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// DELETE /api/patients/access-grants/:grantId — admin revokes an emergency grant immediately
+router.delete('/access-grants/:grantId', adminOnly, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const grant = await prisma.patientAccessGrant.findUnique({ where: { id: req.params.grantId } });
+    if (!grant) throw new ApiError(404, 'Access grant not found.');
+    if (grant.revokedAt) {
+      res.json({ success: true, message: 'Access grant was already revoked.' });
+      return;
+    }
+    await prisma.patientAccessGrant.update({ where: { id: grant.id }, data: { revokedAt: new Date() } });
+    await logActivity(
+      req.user!.userId,
+      'EMERGENCY_ACCESS_REVOKED',
+      'patient_access_grants',
+      grant.id,
+      { patientUserId: grant.patientUserId, grantedToUserId: grant.grantedToUserId, byAdmin: true },
+      req
+    );
+    res.json({ success: true, message: 'Emergency access revoked.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/patients/lookup?q= — minimal identity match so a doctor can open break-glass access
+router.get('/lookup', doctorOnly, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) {
+      throw new ApiError(400, 'Enter at least two characters of the patient ID, name, email or phone.');
+    }
+
+    const patients = await prisma.user.findMany({
+      where: {
+        role: 'PATIENT',
+        status: 'ACTIVE',
+        OR: [
+          { patientProfile: { patientId: { equals: q, mode: 'insensitive' } } },
+          { phone: { equals: q } },
+          { email: { equals: q, mode: 'insensitive' } },
+          { firstName: { contains: q, mode: 'insensitive' } },
+          { lastName: { contains: q, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        dateOfBirth: true,
+        patientProfile: { select: { patientId: true, hmoProvider: true } },
+      },
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+      take: 5,
+    });
+
+    res.json({ success: true, data: { patients } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /api/patients/:id/access — a doctor opens a time-boxed break-glass grant with a written reason
+router.post('/:id/access', doctorOnly, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const reason = String(req.body?.reason || '').trim();
+    if (reason.length < 5) throw new ApiError(400, 'A written reason is required for emergency access.');
+
+    const patient = await prisma.user.findFirst({
+      where: { id: req.params.id, role: 'PATIENT' },
+      select: { id: true, firstName: true, lastName: true },
+    });
+    if (!patient) throw new ApiError(404, 'Patient not found.');
+
+    const existing = await resolvePatientAccess(req.user!.userId, req.user!.role, patient.id);
+    if (existing?.basis === 'care_team') {
+      throw new ApiError(409, 'This patient is already in your care — emergency access is not needed.');
+    }
+
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + EMERGENCY_GRANT_MINUTES * 60 * 1000);
+    let grant;
+    if (existing?.basis === 'emergency' && existing.grantId) {
+      // Renewing an active grant: extend it and replace the reason.
+      grant = await prisma.patientAccessGrant.update({
+        where: { id: existing.grantId },
+        data: { reason, expiresAt },
+      });
+    } else {
+      await prisma.patientAccessGrant.updateMany({
+        where: { grantedToUserId: req.user!.userId, patientUserId: patient.id, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      grant = await prisma.patientAccessGrant.create({
+        data: { patientUserId: patient.id, grantedToUserId: req.user!.userId, reason, expiresAt },
+      });
+    }
+
+    await logActivity(
+      req.user!.userId,
+      'EMERGENCY_ACCESS_GRANTED',
+      'patient_access_grants',
+      grant.id,
+      {
+        patientUserId: patient.id,
+        patientName: `${patient.firstName} ${patient.lastName}`,
+        reason,
+        expiresAt: expiresAt.toISOString(),
+      },
+      req
+    );
+
+    res.status(201).json({
+      success: true,
+      message: `Emergency access opened for ${EMERGENCY_GRANT_MINUTES} minutes.`,
+      data: {
+        access: publicAccess({ basis: 'emergency', reason: grant.reason, expiresAt: grant.expiresAt, grantId: grant.id }),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// DELETE /api/patients/:id/access — the doctor ends their own emergency access early
+router.delete('/:id/access', doctorOnly, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { count } = await prisma.patientAccessGrant.updateMany({
+      where: { grantedToUserId: req.user!.userId, patientUserId: req.params.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    if (count > 0) {
+      await logActivity(
+        req.user!.userId,
+        'EMERGENCY_ACCESS_REVOKED',
+        'patient_access_grants',
+        req.params.id,
+        { patientUserId: req.params.id },
+        req
+      );
+    }
+    res.json({ success: true, message: 'Emergency access ended.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/patients/:id/overview — full clinical snapshot for one patient in the caller's care
 router.get('/:id/overview', medicalStaff, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const patient = await prisma.user.findFirst({
@@ -77,11 +258,16 @@ router.get('/:id/overview', medicalStaff, async (req: Request, res: Response, ne
             emergencyPhone: true,
             address: true,
             insuranceNumber: true,
+            hmoProvider: true,
+            hmoPlan: true,
+            hmoMemberId: true,
           },
         },
       },
     });
     if (!patient?.patientProfile) throw new ApiError(404, 'Patient not found.');
+
+    const access = await assertPatientAccess(req.user!.userId, req.user!.role, patient.id);
     const profileId = patient.patientProfile.id;
 
     const [vitals, records, consultations, prescriptions, labs, appointments] = await Promise.all([
@@ -128,9 +314,25 @@ router.get('/:id/overview', medicalStaff, async (req: Request, res: Response, ne
     const latestAppointment = appointments.find((a) => a.doctor) || appointments[0];
     const assignedDoctor = latestAppointment?.doctor || null;
 
+    // Every chart open is audited with the patient and the legal basis for access.
+    await logActivity(
+      req.user!.userId,
+      access.basis === 'emergency' ? 'EMERGENCY_RECORD_VIEWED' : 'PATIENT_RECORD_VIEWED',
+      'patients',
+      patient.id,
+      {
+        basis: access.basis,
+        ...(access.basis === 'emergency'
+          ? { reason: access.reason, grantId: access.grantId, expiresAt: access.expiresAt?.toISOString() }
+          : {}),
+      },
+      req
+    );
+
     res.json({
       success: true,
       data: {
+        access: publicAccess(access),
         patient: {
           id: patient.id,
           firstName: patient.firstName,

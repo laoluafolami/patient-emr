@@ -222,6 +222,13 @@ const Sidebar: React.FC<{
                       ${isCollapsed ? 'justify-center' : ''}
                     `}
                   >
+                    {isActive && (
+                      <motion.span
+                        layoutId={`nav-active-${role}`}
+                        transition={{ type: 'spring', stiffness: 500, damping: 38 }}
+                        className={`absolute right-0 top-1.5 bottom-1.5 w-1 rounded-full ${config.accent}`}
+                      />
+                    )}
                     {/* Icon */}
                     <span className={`flex-shrink-0 w-5 h-5 transition-transform duration-200 ${isActive ? 'scale-110' : 'group-hover:scale-105'}`}>
                       {item.icon}

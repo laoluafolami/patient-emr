@@ -267,15 +267,6 @@ export interface SystemSettingValues {
   advanceBookingDays: number;
   sessionTimeout: number;
   maxLoginAttempts: number;
-  passwordExpiryDays: number;
-  require2FA: boolean;
-  emailNotifications: boolean;
-  appointmentReminders: boolean;
-  labResultAlerts: boolean;
-  systemAlerts: boolean;
-  labResultsRetention: number;
-  activityLogsRetention: number;
-  backupFrequency: string;
 }
 
 export interface SystemServiceStatus {
@@ -298,7 +289,36 @@ export interface SystemMonitorData {
   sessions: Array<{ id: string; user: string; role: Role; loginTime: string; expiresAt: string; ip?: string }>;
 }
 
+export type AccessBasis = 'admin' | 'care_team' | 'emergency';
+
+export interface PatientAccess {
+  basis: AccessBasis;
+  reason?: string | null;
+  expiresAt?: string | null;
+  grantId?: string | null;
+}
+
+export interface PatientLookupResult {
+  id: string;
+  firstName: string;
+  lastName: string;
+  dateOfBirth?: string | null;
+  patientProfile?: { patientId: string; hmoProvider?: string | null } | null;
+}
+
+export interface PatientAccessGrantItem {
+  id: string;
+  reason: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt?: string | null;
+  active: boolean;
+  patient?: { id: string; firstName: string; lastName: string; patientProfile?: { patientId?: string | null } | null };
+  grantedTo?: { id: string; firstName: string; lastName: string; doctorProfile?: { specialization?: string | null } | null };
+}
+
 export interface PatientOverview {
+  access?: PatientAccess;
   patient: UserBrief;
   assignedDoctor?: AppointmentDoctor | null;
   latestVitals?: VitalSign | null;
@@ -337,6 +357,10 @@ export const fullName = (u?: { firstName?: string; lastName?: string } | null, f
 
 export const apiMessage = (err: any, fallback = 'Something went wrong. Please try again.') =>
   err?.response?.data?.message || err?.message || fallback;
+
+/** True when the API refused a chart because the caller has no care relationship with the patient. */
+export const isNotInCareError = (err: any) =>
+  err?.response?.status === 403 && err?.response?.data?.details?.code === 'PATIENT_NOT_IN_CARE';
 
 // ── Endpoints ───────────────────────────────────────────────────────────────
 export const dashboardService = {
@@ -446,6 +470,14 @@ export const patientService = {
   list: async (params?: Record<string, string | number>) =>
     (await apiClient.get<{ success: boolean; data: { patients: UserBrief[] } }>('/patients', { params })).data.data.patients,
   overview: async (id: string) => (await apiClient.get<{ success: boolean; data: PatientOverview }>(`/patients/${id}/overview`)).data.data,
+  lookup: async (q: string) =>
+    (await apiClient.get<{ success: boolean; data: { patients: PatientLookupResult[] } }>('/patients/lookup', { params: { q } })).data.data.patients,
+  requestEmergencyAccess: async (id: string, reason: string) =>
+    (await apiClient.post<{ success: boolean; data: { access: PatientAccess } }>(`/patients/${id}/access`, { reason })).data.data.access,
+  endEmergencyAccess: async (id: string) => (await apiClient.delete(`/patients/${id}/access`)).data,
+  accessGrants: async () =>
+    (await apiClient.get<{ success: boolean; data: { grants: PatientAccessGrantItem[] } }>('/patients/access-grants')).data.data.grants,
+  revokeAccessGrant: async (grantId: string) => (await apiClient.delete(`/patients/access-grants/${grantId}`)).data,
 };
 
 export const activityLogService = {
@@ -554,7 +586,7 @@ export interface Visit {
   } | null;
   doctor?: { id: string; firstName: string; lastName: string; doctorProfile?: { specialization?: string; department?: string } | null } | null;
   appointment?: { id: string; scheduledAt: string; status: string; duration?: number; reason?: string | null } | null;
-  consultation?: { id: string; status?: string; diagnosis?: string | null; chiefComplaint?: string | null; notes?: string | null; startedAt?: string; completedAt?: string | null } | null;
+  consultation?: { id: string; status?: string; diagnosis?: string | null; chiefComplaint?: string | null; notes?: string | null; followUpDate?: string | null; startedAt?: string; completedAt?: string | null } | null;
   vitalSigns?: VitalSign[];
   labOrders?: LabOrder[];
 }

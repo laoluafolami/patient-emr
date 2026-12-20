@@ -5,6 +5,7 @@ import { AdminDashboard } from './AdminDashboard';
 import { UserManagementPage } from './UserManagementPage';
 import { ActivityLogsPage } from './ActivityLogsPage';
 import { SystemMonitorPage } from './SystemMonitorPage';
+import { EmergencyAccessPage } from './EmergencyAccessPage';
 import { SettingsPage } from './SettingsPage';
 import { ProfilePage } from '../shared/ProfilePage';
 import { ChangePasswordPage } from '../shared/ChangePasswordPage';
@@ -32,6 +33,13 @@ const navItems: NavItem[] = [
     icon: <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" /></svg>,
   },
   {
+    id: 'emergency',
+    label: 'Emergency Access',
+    path: '/admin/emergency',
+    section: 'Monitoring',
+    icon: <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>,
+  },
+  {
     id: 'monitoring',
     label: 'System Monitor',
     path: '/admin/monitoring',
@@ -53,6 +61,7 @@ export const AdminPortal: React.FC = () => (
       <Route path="dashboard"  element={<AdminDashboard />} />
       <Route path="users"      element={<UserManagementPage />} />
       <Route path="activity"   element={<ActivityLogsPage />} />
+      <Route path="emergency"  element={<EmergencyAccessPage />} />
       <Route path="monitoring" element={<SystemMonitorPage />} />
       <Route path="settings"   element={<SettingsPage />} />
       <Route path="profile"    element={<ProfilePage />} />

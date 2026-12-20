@@ -4,6 +4,7 @@ import { authenticate, medicalStaff } from '../middleware/auth';
 import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { resolvePatientUser, requireDoctorProfile, parseOptionalDate, requireString } from '../utils/clinical';
+import { assertPatientAccess, carePatientProfileIds } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -34,7 +35,11 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       where.status = { in: ['COMPLETED', 'REVIEWED'] };
     } else if (req.query.patientId) {
       const patient = await resolvePatientUser(String(req.query.patientId));
+      await assertPatientAccess(req.user!.userId, req.user!.role, patient.id);
       where.patientProfileId = patient.patientProfile.id;
+    } else {
+      const careProfileIds = await carePatientProfileIds(req.user!.userId, req.user!.role);
+      if (careProfileIds !== null) where.patientProfileId = { in: careProfileIds };
     }
 
     if (req.query.status) where.status = String(req.query.status).toUpperCase();
@@ -57,6 +62,7 @@ router.post('/', medicalStaff, async (req: Request, res: Response, next: NextFun
   try {
     const { patientId, testName, results, notes, fileUrl } = req.body;
     const patient = await resolvePatientUser(String(patientId || ''));
+    await assertPatientAccess(req.user!.userId, req.user!.role, patient.id);
     const name = requireString(testName, 'Test name');
     const testDate = parseOptionalDate(req.body.testDate, 'testDate') || new Date();
 
@@ -96,6 +102,11 @@ router.patch('/:id', medicalStaff, async (req: Request, res: Response, next: Nex
   try {
     const existing = await prisma.labResult.findUnique({ where: { id: req.params.id } });
     if (!existing) throw new ApiError(404, 'Lab result not found.');
+
+    const careProfileIds = await carePatientProfileIds(req.user!.userId, req.user!.role);
+    if (careProfileIds !== null && !careProfileIds.includes(existing.patientProfileId)) {
+      throw new ApiError(403, 'This patient is not in your care.', { code: 'PATIENT_NOT_IN_CARE' });
+    }
 
     const { testName, results, notes, status } = req.body;
     const data: any = {};

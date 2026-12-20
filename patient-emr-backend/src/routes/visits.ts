@@ -13,6 +13,7 @@ import {
   requireString,
   startOfDay,
 } from '../utils/clinical';
+import { resolvePatientAccess } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -48,7 +49,7 @@ export const visitInclude = {
     },
   },
   appointment: { select: { id: true, scheduledAt: true, status: true, duration: true, reason: true } },
-  consultation: { select: { id: true, status: true, diagnosis: true, chiefComplaint: true, notes: true, startedAt: true, completedAt: true } },
+  consultation: { select: { id: true, status: true, diagnosis: true, chiefComplaint: true, notes: true, followUpDate: true, startedAt: true, completedAt: true } },
   vitalSigns: { orderBy: { recordedAt: 'desc' as const }, take: 1 },
   labOrders: {
     orderBy: { orderedAt: 'desc' as const },
@@ -60,6 +61,30 @@ export const visitInclude = {
     },
   },
 } as const;
+
+/**
+ * Visit payloads carry embedded consultation notes and lab results, so shape them by role:
+ * the treating doctor gets the full record, patients get their own visit without unsigned notes,
+ * and reception, the lab bench and the nursing queue get vitals and flow status only
+ * (clinical notes stay on the care-scoped consultations and records endpoints).
+ */
+export const visitIncludeFor = (role: UserRole) => {
+  if (role === 'ADMIN' || role === 'DOCTOR') return visitInclude;
+  if (role === 'PATIENT') {
+    return {
+      ...visitInclude,
+      consultation: { select: { id: true, status: true, startedAt: true, completedAt: true } },
+    };
+  }
+  return {
+    patient: visitInclude.patient,
+    doctor: visitInclude.doctor,
+    appointment: visitInclude.appointment,
+    vitalSigns: visitInclude.vitalSigns,
+    consultation: { select: { id: true, status: true } },
+    labOrders: { select: { id: true, status: true, orderedAt: true } },
+  };
+};
 
 const ACTIVE_STATUSES: VisitStatus[] = [
   'WAITING',
@@ -128,7 +153,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       where,
       orderBy: { checkedInAt: 'asc' },
       take: 200,
-      include: visitInclude,
+      include: visitIncludeFor(req.user!.role),
     });
 
     res.json({ success: true, data: { visits } });
@@ -186,7 +211,7 @@ router.post('/', reception, async (req: Request, res: Response, next: NextFuncti
           checkedInById: req.user!.userId,
           status: 'WAITING',
         },
-        include: visitInclude,
+        include: visitIncludeFor(req.user!.role),
       });
       if (appointment) {
         await tx.appointment.update({ where: { id: appointment.id }, data: { status: 'CHECKED_IN' } });
@@ -278,7 +303,7 @@ router.post('/patients', reception, async (req: Request, res: Response, next: Ne
           checkedInById: req.user!.userId,
           status: 'WAITING',
         },
-        include: visitInclude,
+        include: visitIncludeFor(req.user!.role),
       });
       return { patient: created, visit: createdVisit };
     });
@@ -333,9 +358,16 @@ router.get('/patients/search', reception, async (req: Request, res: Response, ne
 // GET /api/visits/:id
 router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const visit = await prisma.visit.findUnique({ where: { id: req.params.id }, include: visitInclude });
+    const visit = await prisma.visit.findUnique({ where: { id: req.params.id }, include: visitIncludeFor(req.user!.role) });
     if (!visit) throw new ApiError(404, 'Visit not found.');
-    ensureVisitAccess(req, visit);
+    const role = req.user!.role;
+    if (role === 'DOCTOR' || role === 'NURSE') {
+      if (!(await resolvePatientAccess(req.user!.userId, role, visit.patientId))) {
+        throw new ApiError(403, 'This patient is not in your care.', { code: 'PATIENT_NOT_IN_CARE' });
+      }
+    } else {
+      ensureVisitAccess(req, visit);
+    }
     res.json({ success: true, data: { visit } });
   } catch (error) {
     next(error);
@@ -412,7 +444,7 @@ router.post('/:id/triage', triageStaff, async (req: Request, res: Response, next
           ...Object.fromEntries(Object.entries(vitals).filter(([, v]) => v !== null)),
         } as any,
       });
-      const visitRow = await tx.visit.findUniqueOrThrow({ where: { id: visit.id }, include: visitInclude });
+      const visitRow = await tx.visit.findUniqueOrThrow({ where: { id: visit.id }, include: visitIncludeFor(req.user!.role) });
       return { vital: createdVital, updated: visitRow };
     });
 
@@ -448,7 +480,7 @@ router.post('/:id/assign', reception, async (req: Request, res: Response, next: 
       if (visit.appointmentId) {
         await tx.appointment.update({ where: { id: visit.appointmentId }, data: { doctorId } });
       }
-      return tx.visit.findUniqueOrThrow({ where: { id: visit.id }, include: visitInclude });
+      return tx.visit.findUniqueOrThrow({ where: { id: visit.id }, include: visitIncludeFor(req.user!.role) });
     });
 
     await logActivity(req.user!.userId, 'VISIT_DOCTOR_ASSIGNED', 'visits', visit.id, { doctorId }, req);
@@ -499,7 +531,7 @@ router.post('/:id/start', doctorOnly, async (req: Request, res: Response, next: 
           status: 'in_progress',
         },
       });
-      const visitRow = await tx.visit.findUniqueOrThrow({ where: { id: visit.id }, include: visitInclude });
+      const visitRow = await tx.visit.findUniqueOrThrow({ where: { id: visit.id }, include: visitIncludeFor(req.user!.role) });
       return { consultation: created, updated: visitRow };
     });
 
@@ -549,7 +581,7 @@ router.post('/:id/complete', doctorOnly, async (req: Request, res: Response, nex
       if (visit.appointmentId) {
         await tx.appointment.update({ where: { id: visit.appointmentId }, data: { status: AppointmentStatus.COMPLETED } });
       }
-      const visitRow = await tx.visit.findUniqueOrThrow({ where: { id: visit.id }, include: visitInclude });
+      const visitRow = await tx.visit.findUniqueOrThrow({ where: { id: visit.id }, include: visitIncludeFor(req.user!.role) });
       return { updated: visitRow, updatedConsultation: savedConsultation };
     });
 
@@ -593,7 +625,7 @@ router.post('/:id/cancel', async (req: Request, res: Response, next: NextFunctio
           data: { status: 'CONFIRMED' },
         });
       }
-      return tx.visit.findUniqueOrThrow({ where: { id: visit.id }, include: visitInclude });
+      return tx.visit.findUniqueOrThrow({ where: { id: visit.id }, include: visitIncludeFor(req.user!.role) });
     });
 
     await logActivity(req.user!.userId, 'VISIT_CANCELLED', 'visits', visit.id, { reason }, req);

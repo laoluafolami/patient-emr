@@ -503,3 +503,265 @@ describe('Front desk check-in, triage, consultation and lab workflow', () => {
   });
 
 });
+
+describe('Care-relationship chart access, continuity and break-glass', () => {
+  const t: Record<string, string> = {};
+  const ids: Record<string, string> = {};
+
+  const registerWalkIn = async (firstName: string, phone: string) => {
+    const res = await api().post('/api/visits/patients').set(auth(t.frontdesk)).send({
+      firstName,
+      lastName: 'AccessTest',
+      phone,
+      dateOfBirth: '1990-01-01',
+      hmoProvider: 'Reliance HMO',
+      hmoMemberId: 'REL-445566',
+      reason: 'Access control test',
+    });
+    expect(res.status).toBe(201);
+    return { patientId: res.body.data.patient.id as string, visitId: res.body.data.visit.id as string };
+  };
+
+  const checkIn = async (patientId: string) => {
+    const res = await api().post('/api/visits').set(auth(t.frontdesk)).send({ patientId, reason: 'Access test follow-up' });
+    expect(res.status).toBe(201);
+    return res.body.data.visit.id as string;
+  };
+
+  const triage = async (visitId: string, token: string) => {
+    const res = await api()
+      .post(`/api/visits/${visitId}/triage`)
+      .set(auth(token))
+      .send({ temperature: 36.8, systolicBP: 118, diastolicBP: 76, heartRate: 76 });
+    expect(res.status).toBe(201);
+  };
+
+  const assign = async (visitId: string, doctorId: string) => {
+    const res = await api().post(`/api/visits/${visitId}/assign`).set(auth(t.frontdesk)).send({ doctorId });
+    expect(res.status).toBe(200);
+  };
+
+  beforeAll(async () => {
+    t.admin = await login('admin@emr.health', 'Admin@EMR2024!');
+    t.frontdesk = await login('frontdesk@emr.health', 'FrontDesk@EMR2024!');
+    t.doctor = await login('dr.smith@emr.health', 'Doctor@EMR2024!');
+    t.other = await login('dr.lee@emr.health', 'Doctor@EMR2024!');
+    t.outsider = await login('dr.chen@emr.health', 'Doctor@EMR2024!');
+    t.nurse = await login('nurse.johnson@emr.health', 'Nurse@EMR2024!');
+    t.nurse2 = await login('nurse.chen@emr.health', 'Nurse@EMR2024!');
+    t.patient = await login('patient.doe@example.com', 'Patient@EMR2024!');
+
+    for (const [key, email] of Object.entries({
+      doctorId: 'dr.smith@emr.health',
+      otherId: 'dr.lee@emr.health',
+      outsiderId: 'dr.chen@emr.health',
+    })) {
+      const u = await prisma.user.findUniqueOrThrow({ where: { email } });
+      ids[key] = u.id;
+    }
+  });
+
+  afterAll(async () => {
+    try {
+      if (ids.patientId) {
+        const profile = await prisma.patientProfile.findUnique({ where: { userId: ids.patientId } });
+        await prisma.patientAccessGrant.deleteMany({ where: { patientUserId: ids.patientId } });
+        if (profile) {
+          await prisma.consultation.deleteMany({ where: { patientProfileId: profile.id } });
+          await prisma.vitalSign.deleteMany({ where: { patientProfileId: profile.id } });
+          await prisma.activityLog.deleteMany({ where: { userId: ids.patientId } });
+          await prisma.patientProfile.delete({ where: { id: profile.id } });
+        }
+        await prisma.visit.deleteMany({ where: { patientId: ids.patientId } });
+        await prisma.user.deleteMany({ where: { id: ids.patientId } });
+      }
+    } catch (e) {
+      console.error('access test cleanup error', e);
+    }
+    await prisma.$disconnect();
+  });
+
+  it('opens the full chart to the treating doctor and refuses a doctor outside the care team', async () => {
+    const { patientId, visitId } = await registerWalkIn('Chidi', '08031000001');
+    ids.patientId = patientId;
+    ids.firstVisitId = visitId;
+
+    await triage(visitId, t.nurse);
+    await assign(visitId, ids.doctorId);
+
+    const started = await api().post('/api/consultations').set(auth(t.doctor)).send({ patientId, chiefComplaint: 'Persistent cough' });
+    expect(started.status).toBe(201);
+    ids.firstConsultationId = started.body.data.consultation.id;
+    const edited = await api()
+      .patch(`/api/consultations/${ids.firstConsultationId}`)
+      .set(auth(t.doctor))
+      .send({ diagnosis: 'Suspected pneumonia', notes: 'Chest clear; review in three days.' });
+    expect(edited.status).toBe(200);
+    const completed = await api()
+      .post(`/api/visits/${visitId}/complete`)
+      .set(auth(t.doctor))
+      .send({ diagnosis: 'Suspected pneumonia', notes: 'Chest clear; review in three days.' });
+    expect(completed.status).toBe(200);
+
+    const own = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.doctor));
+    expect(own.status).toBe(200);
+    expect(own.body.data.access.basis).toBe('care_team');
+    expect(own.body.data.consultations.some((c: any) => c.id === ids.firstConsultationId && c.diagnosis === 'Suspected pneumonia')).toBe(true);
+    expect(own.body.data.vitals.length).toBeGreaterThan(0);
+
+    const outsider = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.outsider));
+    expect(outsider.status).toBe(403);
+    expect(outsider.body.details.code).toBe('PATIENT_NOT_IN_CARE');
+
+    const chartReads = [
+      api().get(`/api/consultations?patientId=${patientId}`).set(auth(t.outsider)),
+      api().get(`/api/vitals?patientId=${patientId}`).set(auth(t.outsider)),
+      api().get(`/api/records?patientId=${patientId}`).set(auth(t.outsider)),
+      api().get(`/api/prescriptions?patientId=${patientId}`).set(auth(t.outsider)),
+      api().get(`/api/labs?patientId=${patientId}`).set(auth(t.outsider)),
+      api().post('/api/vitals').set(auth(t.outsider)).send({ patientId, temperature: 36.7 }),
+      api().post('/api/records').set(auth(t.outsider)).send({ patientId, chiefComplaint: 'Should not stick' }),
+    ];
+    for (const res of await Promise.all(chartReads)) expect(res.status).toBe(403);
+
+    const outsiderList = await api().get(`/api/patients?search=${encodeURIComponent('Chidi')}`).set(auth(t.outsider));
+    expect(outsiderList.status).toBe(200);
+    expect(outsiderList.body.data.patients.some((p: any) => p.id === patientId)).toBe(false);
+    const outsiderConsultations = await api().get('/api/consultations').set(auth(t.outsider));
+    expect(outsiderConsultations.body.data.consultations.some((c: any) => c.id === ids.firstConsultationId)).toBe(false);
+
+    const ownList = await api().get(`/api/patients?search=${encodeURIComponent('Chidi')}`).set(auth(t.doctor));
+    expect(ownList.body.data.patients.some((p: any) => p.id === patientId)).toBe(true);
+  });
+
+  it('hands the whole chart to the next doctor assigned to the patient', async () => {
+    const { patientId } = ids;
+    const secondVisitId = await checkIn(patientId);
+    ids.secondVisitId = secondVisitId;
+    await triage(secondVisitId, t.nurse);
+    await assign(secondVisitId, ids.otherId);
+
+    const chart = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.other));
+    expect(chart.status).toBe(200);
+    expect(chart.body.data.access.basis).toBe('care_team');
+    const prior = chart.body.data.consultations.find((c: any) => c.id === ids.firstConsultationId);
+    expect(prior).toBeDefined();
+    expect(prior.diagnosis).toBe('Suspected pneumonia');
+    expect(prior.notes).toContain('Chest clear');
+    expect(prior.doctorProfile).toBeTruthy();
+
+    const list = await api().get(`/api/consultations?patientId=${patientId}`).set(auth(t.other));
+    expect(list.status).toBe(200);
+    expect(list.body.data.consultations.some((c: any) => c.id === ids.firstConsultationId)).toBe(true);
+
+    const followUp = await api().post('/api/consultations').set(auth(t.other)).send({ patientId, chiefComplaint: 'Follow-up cough' });
+    expect(followUp.status).toBe(201);
+    expect(followUp.body.data.consultation.visitId).toBe(secondVisitId);
+    expect(followUp.body.data.consultation.id).not.toBe(ids.firstConsultationId);
+  });
+
+  it('opens a chart to a nurse only while the patient is in their flow or after they triaged them', async () => {
+    const { patientId, secondVisitId } = ids;
+    const cancel = await api().post(`/api/visits/${secondVisitId}/cancel`).set(auth(t.frontdesk)).send({ reason: 'Test wrap-up' });
+    expect(cancel.status).toBe(200);
+
+    const stranger = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.nurse2));
+    expect(stranger.status).toBe(403);
+    expect(stranger.body.details.code).toBe('PATIENT_NOT_IN_CARE');
+
+    const thirdVisitId = await checkIn(patientId);
+    const inFlow = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.nurse2));
+    expect(inFlow.status).toBe(200);
+    expect(inFlow.body.data.access.basis).toBe('care_team');
+
+    await triage(thirdVisitId, t.nurse2);
+    const close = await api().post(`/api/visits/${thirdVisitId}/cancel`).set(auth(t.frontdesk)).send({ reason: 'Test wrap-up' });
+    expect(close.status).toBe(200);
+
+    const afterTriage = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.nurse2));
+    expect(afterTriage.status).toBe(200);
+    const firstNurse = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.nurse));
+    expect(firstNurse.status).toBe(200);
+  });
+
+  it('shapes visit payloads by role so clinical notes and results do not leak', async () => {
+    const firstVisitId = ids.firstVisitId;
+
+    const reception = await api().get(`/api/visits/${firstVisitId}`).set(auth(t.frontdesk));
+    expect(reception.status).toBe(200);
+    expect(reception.body.data.visit.consultation.status).toBe('completed');
+    expect(reception.body.data.visit.consultation.notes).toBeUndefined();
+    expect(reception.body.data.visit.consultation.diagnosis).toBeUndefined();
+    expect(reception.body.data.visit.labOrders.every((o: any) => o.results === undefined)).toBe(true);
+
+    const nurseView = await api().get(`/api/visits/${firstVisitId}`).set(auth(t.nurse2));
+    expect(nurseView.status).toBe(200);
+    expect(nurseView.body.data.visit.vitalSigns.length).toBeGreaterThan(0);
+    expect(nurseView.body.data.visit.consultation.notes).toBeUndefined();
+
+    const doctorView = await api().get(`/api/visits/${firstVisitId}`).set(auth(t.doctor));
+    expect(doctorView.status).toBe(200);
+    expect(doctorView.body.data.visit.consultation.diagnosis).toBe('Suspected pneumonia');
+
+    const patientView = await api().get(`/api/visits/${firstVisitId}`).set(auth(t.patient));
+    expect(patientView.status).toBe(403);
+  });
+
+  it('gives a doctor time-boxed emergency access that admin can see and revoke', async () => {
+    const { patientId } = ids;
+
+    const noReason = await api().post(`/api/patients/${patientId}/access`).set(auth(t.outsider)).send({ reason: '' });
+    expect(noReason.status).toBe(400);
+
+    const inCare = await api().post(`/api/patients/${patientId}/access`).set(auth(t.doctor)).send({ reason: 'Just checking' });
+    expect(inCare.status).toBe(409);
+
+    const nurseBlocked = await api().post(`/api/patients/${patientId}/access`).set(auth(t.nurse2)).send({ reason: 'Need access' });
+    expect(nurseBlocked.status).toBe(403);
+
+    const granted = await api()
+      .post(`/api/patients/${patientId}/access`)
+      .set(auth(t.outsider))
+      .send({ reason: 'Covering overnight call; patient collapsed on the ward' });
+    expect(granted.status).toBe(201);
+    expect(granted.body.data.access.basis).toBe('emergency');
+    expect(granted.body.data.access.expiresAt).toBeTruthy();
+    const grantId = granted.body.data.access.grantId as string;
+
+    const emergencyView = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.outsider));
+    expect(emergencyView.status).toBe(200);
+    expect(emergencyView.body.data.access.basis).toBe('emergency');
+    expect(emergencyView.body.data.access.reason).toContain('Covering overnight call');
+    expect(emergencyView.body.data.consultations.some((c: any) => c.id === ids.firstConsultationId)).toBe(true);
+
+    const adminGrants = await api().get('/api/patients/access-grants').set(auth(t.admin));
+    expect(adminGrants.status).toBe(200);
+    const listed = adminGrants.body.data.grants.find((g: any) => g.id === grantId);
+    expect(listed).toBeDefined();
+    expect(listed.active).toBe(true);
+    expect(listed.grantedTo.id).toBe(ids.outsiderId);
+
+    const doctorGrants = await api().get('/api/patients/access-grants').set(auth(t.outsider));
+    expect(doctorGrants.status).toBe(403);
+
+    const revoked = await api().delete(`/api/patients/access-grants/${grantId}`).set(auth(t.admin));
+    expect(revoked.status).toBe(200);
+    const closed = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.outsider));
+    expect(closed.status).toBe(403);
+
+    // An expired grant must not keep the chart open.
+    await prisma.patientAccessGrant.create({
+      data: { patientUserId: patientId, grantedToUserId: ids.outsiderId, reason: 'Expired test grant', expiresAt: new Date(Date.now() - 60000) },
+    });
+    const expired = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.outsider));
+    expect(expired.status).toBe(403);
+
+    // The doctor can also end their own emergency access early.
+    const renewed = await api().post(`/api/patients/${patientId}/access`).set(auth(t.outsider)).send({ reason: 'Still covering the ward' });
+    expect(renewed.status).toBe(201);
+    const ended = await api().delete(`/api/patients/${patientId}/access`).set(auth(t.outsider));
+    expect(ended.status).toBe(200);
+    const afterEnd = await api().get(`/api/patients/${patientId}/overview`).set(auth(t.outsider));
+    expect(afterEnd.status).toBe(403);
+  });
+});

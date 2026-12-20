@@ -4,6 +4,7 @@ import { authenticate, doctorOnly, medicalStaff } from '../middleware/auth';
 import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { resolvePatientUser, requireDoctorProfile, parseOptionalDate, requireString } from '../utils/clinical';
+import { assertPatientAccess, carePatientProfileIds } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -34,7 +35,11 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       where.patientProfileId = profile.id;
     } else if (req.query.patientId) {
       const patient = await resolvePatientUser(String(req.query.patientId));
+      await assertPatientAccess(req.user!.userId, req.user!.role, patient.id);
       where.patientProfileId = patient.patientProfile.id;
+    } else {
+      const careProfileIds = await carePatientProfileIds(req.user!.userId, req.user!.role);
+      if (careProfileIds !== null) where.patientProfileId = { in: careProfileIds };
     }
 
     if (req.query.active === 'true') where.isActive = true;
@@ -58,6 +63,7 @@ router.post('/', doctorOnly, async (req: Request, res: Response, next: NextFunct
   try {
     const { patientId, medicationName, dosage, frequency, instructions, isActive } = req.body;
     const patient = await resolvePatientUser(String(patientId || ''));
+    await assertPatientAccess(req.user!.userId, req.user!.role, patient.id);
     const doctorProfile = await requireDoctorProfile(req.user!.userId);
 
     const prescription = await prisma.prescription.create({
@@ -92,6 +98,11 @@ router.patch('/:id', medicalStaff, async (req: Request, res: Response, next: Nex
       const doctorProfile = await requireDoctorProfile(req.user!.userId);
       if (existing.doctorProfileId !== doctorProfile.id) {
         throw new ApiError(403, 'You can only modify prescriptions you issued.');
+      }
+    } else if (req.user!.role === 'NURSE') {
+      const careProfileIds = await carePatientProfileIds(req.user!.userId, req.user!.role);
+      if (!careProfileIds || !careProfileIds.includes(existing.patientProfileId)) {
+        throw new ApiError(403, 'This patient is not in your care.', { code: 'PATIENT_NOT_IN_CARE' });
       }
     }
 

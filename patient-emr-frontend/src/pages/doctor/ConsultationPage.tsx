@@ -27,6 +27,7 @@ import {
   Visit,
   visitService,
   visitStatusLabel,
+  toDateInput,
 } from '../../services/emrService';
 import { PatientAvatar, StatusPill, ageFrom, whenTime } from '../clinical/ui';
 import { LabOrderPanel, labHasOutstanding } from './LabOrderPanel';
@@ -73,6 +74,7 @@ export const ConsultationPage: React.FC = () => {
   const [diagnosis, setDiagnosis] = useState('');
   const [chiefComplaint, setChiefComplaint] = useState('');
   const [prescription, setPrescription] = useState('');
+  const [followUpDate, setFollowUpDate] = useState('');
   const [lastSaved, setLastSaved] = useState<Date | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
@@ -128,8 +130,8 @@ export const ConsultationPage: React.FC = () => {
     [selectedPatientId]
   );
 
-  const latest = useRef({ chiefComplaint, notes, diagnosis, prescription, consultationId });
-  latest.current = { chiefComplaint, notes, diagnosis, prescription, consultationId };
+  const latest = useRef({ chiefComplaint, notes, diagnosis, prescription, followUpDate, consultationId });
+  latest.current = { chiefComplaint, notes, diagnosis, prescription, followUpDate, consultationId };
 
   const preselectHandled = useRef(false);
   const routeState = location.state as { patientId?: string; visitId?: string; consultationId?: string } | null;
@@ -141,6 +143,7 @@ export const ConsultationPage: React.FC = () => {
     setDiagnosis('');
     setChiefComplaint('');
     setPrescription('');
+    setFollowUpDate('');
     setLastSaved(null);
   };
 
@@ -187,6 +190,7 @@ export const ConsultationPage: React.FC = () => {
       setDiagnosis(created.diagnosis || '');
       setNotes(created.notes || '');
       setPrescription('');
+      setFollowUpDate(created.followUpDate ? toDateInput(new Date(created.followUpDate)) : '');
       setLastSaved(null);
       setStep('active');
       void refreshVisits(true);
@@ -216,6 +220,7 @@ export const ConsultationPage: React.FC = () => {
         setDiagnosis(v.consultation?.diagnosis || '');
         setNotes(v.consultation?.notes || '');
         setPrescription('');
+        setFollowUpDate(v.consultation?.followUpDate ? toDateInput(new Date(v.consultation.followUpDate)) : '');
         setLastSaved(null);
         setStep('active');
       })
@@ -249,13 +254,14 @@ export const ConsultationPage: React.FC = () => {
     const timer = setInterval(async () => {
       const cur = latest.current;
       if (!cur.consultationId) return;
-      if (!cur.chiefComplaint.trim() && !cur.notes.trim() && !cur.diagnosis.trim() && !cur.prescription.trim()) return;
+      if (!cur.chiefComplaint.trim() && !cur.notes.trim() && !cur.diagnosis.trim() && !cur.prescription.trim() && !cur.followUpDate) return;
       setIsSaving(true);
       try {
         await consultationService.update(cur.consultationId, {
           chiefComplaint: cur.chiefComplaint.trim(),
           diagnosis: cur.diagnosis.trim(),
           notes: composeNotes(cur.notes, cur.prescription),
+          followUpDate: cur.followUpDate || null,
         });
         setLastSaved(new Date());
       } catch {
@@ -271,12 +277,13 @@ export const ConsultationPage: React.FC = () => {
   const flushConsultationDraft = async () => {
     if (!consultationId) return;
     const cur = latest.current;
-    if (!cur.chiefComplaint.trim() && !cur.notes.trim() && !cur.diagnosis.trim() && !cur.prescription.trim()) return;
+    if (!cur.chiefComplaint.trim() && !cur.notes.trim() && !cur.diagnosis.trim() && !cur.prescription.trim() && !cur.followUpDate) return;
     try {
       await consultationService.update(consultationId, {
         chiefComplaint: cur.chiefComplaint.trim(),
         diagnosis: cur.diagnosis.trim(),
         notes: composeNotes(cur.notes, cur.prescription),
+        followUpDate: cur.followUpDate || null,
       });
       setLastSaved(new Date());
     } catch {
@@ -292,6 +299,7 @@ export const ConsultationPage: React.FC = () => {
         chiefComplaint: chiefComplaint.trim(),
         diagnosis: diagnosis.trim(),
         notes: composeNotes(notes, prescription),
+        followUpDate: followUpDate || null,
       });
       setLastSaved(new Date());
       success('Consultation saved.');
@@ -310,6 +318,7 @@ export const ConsultationPage: React.FC = () => {
         chiefComplaint: chiefComplaint.trim(),
         diagnosis: diagnosis.trim(),
         notes: composeNotes(notes, prescription),
+        followUpDate: followUpDate || null,
       };
       if (visit) {
         // Visit-bound consultations are signed through the visit endpoint, which enforces lab review.
@@ -648,6 +657,13 @@ export const ConsultationPage: React.FC = () => {
                     <textarea value={prescription} onChange={(e) => setPrescription(e.target.value)} rows={3}
                       placeholder="Medications, dosages, and treatment instructions..."
                       className={`${inputClass} resize-none`} />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 uppercase tracking-wide mb-2">Follow-up date (optional)</label>
+                    <input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)}
+                      min={toDateInput(new Date())}
+                      className={inputClass} />
                   </div>
 
                   {(() => {

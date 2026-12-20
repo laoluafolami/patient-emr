@@ -15,13 +15,11 @@ type VitalsForm = {
   respiratoryRate: string;
   oxygenSaturation: string;
   weight: string;
-  height: string;
-  notes: string;
 };
 
 const EMPTY_VITALS: VitalsForm = {
   temperature: '', systolicBP: '', diastolicBP: '', heartRate: '', respiratoryRate: '',
-  oxygenSaturation: '', weight: '', height: '', notes: '',
+  oxygenSaturation: '', weight: '',
 };
 
 const toNum = (v: string) => {
@@ -68,10 +66,8 @@ export const TriagePage: React.FC = () => {
       respiratoryRate: toNum(form.respiratoryRate),
       oxygenSaturation: toNum(form.oxygenSaturation),
       weight: toNum(form.weight),
-      height: toNum(form.height),
-      notes: form.notes.trim() || null,
     };
-    const numeric = Object.entries(payload).filter(([k]) => k !== 'notes') as Array<[string, number | null]>;
+    const numeric = Object.entries(payload) as Array<[string, number | null]>;
     if (numeric.some(([, n]) => n !== null && Number.isNaN(n))) {
       setFormError('Vitals must be numbers.');
       return;
@@ -253,11 +249,7 @@ export const TriagePage: React.FC = () => {
                 <Field label="Heart rate (bpm)"><input type="number" inputMode="numeric" value={form.heartRate} onChange={(e) => set('heartRate', e.target.value)} placeholder="72" className={inputCls} /></Field>
                 <Field label="Respiratory rate (breaths/min)"><input type="number" inputMode="numeric" value={form.respiratoryRate} onChange={(e) => set('respiratoryRate', e.target.value)} placeholder="16" className={inputCls} /></Field>
                 <Field label="Oxygen saturation (SpO₂ %)"><input type="number" inputMode="numeric" value={form.oxygenSaturation} onChange={(e) => set('oxygenSaturation', e.target.value)} placeholder="98" className={inputCls} /></Field>
-                <Field label="Height (cm)"><input type="number" step="0.1" inputMode="decimal" value={form.height} onChange={(e) => set('height', e.target.value)} placeholder="168" className={inputCls} /></Field>
               </div>
-              <Field label="Nursing notes (optional)">
-                <textarea value={form.notes} onChange={(e) => set('notes', e.target.value)} rows={2} placeholder="e.g. Patient febrile and pale; appears in mild distress" className={inputCls} maxLength={1000} />
-              </Field>
               <motion.button whileHover={{ scale: 1.015 }} whileTap={{ scale: 0.98 }} type="submit" disabled={saving} className="w-full py-3.5 rounded-2xl font-bold text-white bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 shadow-elevation-2 disabled:opacity-60 flex items-center justify-center gap-2">
                 {saving ? 'Saving vitals…' : '✓ Save vitals & return patient to reception'}
               </motion.button>

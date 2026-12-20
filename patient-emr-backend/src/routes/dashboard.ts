@@ -3,6 +3,7 @@ import prisma from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
 import { startOfDay, endOfDay } from '../utils/clinical';
 import { ApiError } from '../middleware/errorHandler';
+import { carePatientProfileIds } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -99,6 +100,7 @@ const doctorDashboard = async (userId: string) => {
   const now = new Date();
   const todayStart = startOfDay(now);
   const todayEnd = endOfDay(now);
+  const careProfileIds = (await carePatientProfileIds(userId, 'DOCTOR')) || [];
 
   const [todayAppointments, upcomingAppointments, consultations, appointmentPatients, recentReports, pendingLabs, unreadMessages] =
     await Promise.all([
@@ -114,7 +116,7 @@ const doctorDashboard = async (userId: string) => {
         include: appointmentInclude,
       }),
       prisma.consultation.findMany({
-        where: { doctorProfileId: doctorProfile.id },
+        where: { patientProfileId: { in: careProfileIds } },
         orderBy: { startedAt: 'desc' },
         take: 20,
         include: {
@@ -123,7 +125,7 @@ const doctorDashboard = async (userId: string) => {
       }),
       prisma.appointment.findMany({ where: { doctorId: userId }, select: { patientId: true }, distinct: ['patientId'] }),
       prisma.report.findMany({
-        where: { doctorProfileId: doctorProfile.id },
+        where: { consultation: { patientProfileId: { in: careProfileIds } } },
         orderBy: { createdAt: 'desc' },
         take: 5,
         include: {
@@ -132,7 +134,7 @@ const doctorDashboard = async (userId: string) => {
           },
         },
       }),
-      prisma.labResult.count({ where: { OR: [{ doctorProfileId: doctorProfile.id }, { status: 'PENDING' }] } }),
+      prisma.labResult.count({ where: { patientProfileId: { in: careProfileIds } } }),
       prisma.message.count({ where: { receiverId: userId, isRead: false } }),
     ]);
 
@@ -158,6 +160,7 @@ const nurseDashboard = async (userId: string) => {
   const now = new Date();
   const todayStart = startOfDay(now);
   const todayEnd = endOfDay(now);
+  const careProfileIds = (await carePatientProfileIds(userId, 'NURSE')) || [];
 
   const [todayAppointments, totalPatients, vitalsToday, recentVitals, recentRecords, unreadMessages] = await Promise.all([
     prisma.appointment.findMany({
@@ -168,6 +171,7 @@ const nurseDashboard = async (userId: string) => {
     prisma.user.count({ where: { role: 'PATIENT', status: 'ACTIVE' } }),
     prisma.vitalSign.count({ where: { recordedAt: { gte: todayStart, lte: todayEnd } } }),
     prisma.vitalSign.findMany({
+      where: { patientProfileId: { in: careProfileIds } },
       orderBy: { recordedAt: 'desc' },
       take: 6,
       include: {
@@ -176,6 +180,7 @@ const nurseDashboard = async (userId: string) => {
       },
     }),
     prisma.patientRecord.findMany({
+      where: { patientProfileId: { in: careProfileIds } },
       orderBy: { recordedAt: 'desc' },
       take: 5,
       include: {

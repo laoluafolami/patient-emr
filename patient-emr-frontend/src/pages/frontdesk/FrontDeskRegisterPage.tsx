@@ -26,12 +26,9 @@ const EMPTY_FORM: PatientRegistrationPayload = {
   phone: '',
   email: '',
   dateOfBirth: '',
-  address: '',
   reason: '',
   hmoProvider: '',
-  hmoPlan: '',
   hmoMemberId: '',
-  insuranceNumber: '',
 };
 
 const HMO_PROVIDERS = ['Hygeia HMO', 'Reliance HMO', 'Avon HMO', 'AXA Mansard Health', 'Leadway Health', 'Redcare HMO', 'NHIA / National Scheme', 'Other'];
@@ -124,12 +121,9 @@ export const FrontDeskRegisterPage: React.FC = () => {
         phone: form.phone?.trim() || undefined,
         email: form.email?.trim() || undefined,
         dateOfBirth: form.dateOfBirth || undefined,
-        address: form.address?.trim() || undefined,
         reason: form.reason?.trim() || undefined,
         hmoProvider: hasHmo ? form.hmoProvider?.trim() : undefined,
-        hmoPlan: hasHmo ? form.hmoPlan?.trim() || undefined : undefined,
         hmoMemberId: hasHmo ? form.hmoMemberId?.trim() : undefined,
-        insuranceNumber: hasHmo ? form.insuranceNumber?.trim() || undefined : undefined,
       };
       const res = await visitService.registerPatient(payload);
       setTicket({ kind: 'registered', patient: res.data.patient, visit: res.data.visit });
@@ -205,7 +199,7 @@ export const FrontDeskRegisterPage: React.FC = () => {
                   <h2 className="text-xl font-bold text-neutral-900 dark:text-white font-headline mt-0.5">{fullName(ticketPatient)}</h2>
                   <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
                     {ticketPatient.patientProfile?.patientId ? `Patient ID ${ticketPatient.patientProfile.patientId} · ` : ''}
-                    {ticketPatient.patientProfile?.hmoProvider ? `${ticketPatient.patientProfile.hmoProvider}${ticketPatient.patientProfile.hmoPlan ? ` (${ticketPatient.patientProfile.hmoPlan})` : ''}` : 'Self-paying'}
+                    {ticketPatient.patientProfile?.hmoProvider || 'Self-paying'}
                   </p>
                   <div className="mt-4 inline-flex items-center gap-3 rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 px-4 py-3">
                     <span className="text-xl">🩺</span>
@@ -255,7 +249,6 @@ export const FrontDeskRegisterPage: React.FC = () => {
                       <Field label="Email" hint="Optional if a phone number is given"><input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} className={inputCls} placeholder="patient@example.com" /></Field>
                       <Field label="Date of birth"><input type="date" value={form.dateOfBirth} onChange={(e) => set('dateOfBirth', e.target.value)} className={inputCls} max={today} /></Field>
                       <Field label="Reason for visit"><input value={form.reason} onChange={(e) => set('reason', e.target.value)} className={inputCls} placeholder="e.g. Fever and headache" /></Field>
-                      <Field label="Home address" className="sm:col-span-2"><input value={form.address} onChange={(e) => set('address', e.target.value)} className={inputCls} placeholder="Street, city, state" /></Field>
                     </div>
                   </div>
 
@@ -277,9 +270,7 @@ export const FrontDeskRegisterPage: React.FC = () => {
                               <input list="hmo-providers" value={form.hmoProvider} onChange={(e) => set('hmoProvider', e.target.value)} className={inputCls} placeholder="Select or type provider" />
                               <datalist id="hmo-providers">{HMO_PROVIDERS.map((p) => <option key={p} value={p} />)}</datalist>
                             </Field>
-                            <Field label="Plan / tier"><input value={form.hmoPlan} onChange={(e) => set('hmoPlan', e.target.value)} className={inputCls} placeholder="e.g. Gold Family" /></Field>
                             <Field label="HMO member ID" required><input value={form.hmoMemberId} onChange={(e) => set('hmoMemberId', e.target.value)} className={inputCls} placeholder="e.g. HYG-88213" /></Field>
-                            <Field label="Policy / authorization number"><input value={form.insuranceNumber} onChange={(e) => set('insuranceNumber', e.target.value)} className={inputCls} placeholder="Optional" /></Field>
                           </div>
                         </motion.div>
                       )}

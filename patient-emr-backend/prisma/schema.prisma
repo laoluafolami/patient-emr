@@ -81,6 +81,10 @@ model User {
   emailVerified Boolean @default(false)
   verifyToken   String? @unique
 
+  // Login lockout (maxLoginAttempts setting)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+
   // Relations
   patientProfile PatientProfile?
   doctorProfile  DoctorProfile?
@@ -109,6 +113,10 @@ model User {
   reviewedLabOrders  LabOrder[]  @relation("ReviewedLabOrders")
   uploadedLabResults LabResult[] @relation("ResultedLabResults")
   reviewedLabResults LabResult[] @relation("ReviewedLabResults")
+
+  // Break-glass access grants
+  accessGrantsReceived PatientAccessGrant[] @relation("PatientAccessGrants")
+  accessGrantsGiven    PatientAccessGrant[] @relation("GrantedAccess")
 
   @@map("users")
 }
@@ -463,4 +471,22 @@ model LabOrder {
   @@index([visitId])
   @@index([patientProfileId])
   @@map("lab_orders")
+}
+
+/// Time-boxed, reason-logged break-glass access a doctor opens to treat a patient outside their care team.
+model PatientAccessGrant {
+  id              String    @id @default(cuid())
+  patientUserId   String
+  grantedToUserId String
+  reason          String
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  patient   User @relation("PatientAccessGrants", fields: [patientUserId], references: [id], onDelete: Cascade)
+  grantedTo User @relation("GrantedAccess", fields: [grantedToUserId], references: [id], onDelete: Cascade)
+
+  @@index([grantedToUserId, patientUserId])
+  @@index([patientUserId])
+  @@map("patient_access_grants")
 }

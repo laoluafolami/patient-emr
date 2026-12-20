@@ -321,9 +321,7 @@ export const FrontDeskQueuePage: React.FC = () => {
                 <div className="rounded-xl bg-neutral-50 dark:bg-neutral-800/60 p-3">
                   <p className="text-[11px] uppercase tracking-wide font-semibold text-neutral-400">HMO / Insurance</p>
                   <p className="font-medium text-neutral-800 dark:text-neutral-100 mt-1">
-                    {selected.patient?.patientProfile?.hmoProvider
-                      ? `${selected.patient.patientProfile.hmoProvider}${selected.patient.patientProfile.hmoPlan ? ` · ${selected.patient.patientProfile.hmoPlan}` : ''}`
-                      : 'Self-paying / none'}
+                    {selected.patient?.patientProfile?.hmoProvider || 'Self-paying / none'}
                   </p>
                   {selected.patient?.patientProfile?.hmoMemberId && (
                     <p className="text-[11px] text-neutral-400 mt-0.5">Member ID {selected.patient.patientProfile.hmoMemberId}</p>

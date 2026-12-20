@@ -11,6 +11,7 @@ import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { requireDoctorProfile, requireString } from '../utils/clinical';
 import { removeUploadedFile, resolveLabFilePath, uploadLabFile } from '../lib/labUploads';
+import { carePatientProfileIds, resolvePatientAccess } from '../utils/access';
 
 const router = Router();
 router.use(authenticate);
@@ -86,11 +87,21 @@ const sanitizeTests = (input: unknown): string[] => {
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const role = req.user!.role;
-    const allowed: UserRole[] = ['DOCTOR', 'LAB_TECHNICIAN', 'ADMIN', 'NURSE', 'FRONT_DESK'];
+    const allowed: UserRole[] = ['DOCTOR', 'LAB_TECHNICIAN', 'ADMIN', 'NURSE'];
     if (!allowed.includes(role)) throw new ApiError(403, 'You do not have permission to view lab orders.');
 
     const where: any = {};
-    if (role === 'DOCTOR') where.orderedById = req.user!.userId;
+    if (role === 'DOCTOR') {
+      // Ordering doctor always sees their orders; any doctor in the patient's care team sees the full record.
+      const careProfileIds = await carePatientProfileIds(req.user!.userId, role);
+      where.OR = [
+        { orderedById: req.user!.userId },
+        ...(careProfileIds && careProfileIds.length ? [{ patientProfileId: { in: careProfileIds } }] : []),
+      ];
+    } else if (role === 'NURSE') {
+      const careProfileIds = await carePatientProfileIds(req.user!.userId, role);
+      where.patientProfileId = { in: careProfileIds || [] };
+    }
     if (req.query.visitId) where.visitId = String(req.query.visitId);
 
     if (req.query.active === 'true') {
@@ -314,9 +325,9 @@ router.get('/results/:resultId/file', async (req: Request, res: Response, next: 
     const role = req.user!.role;
     const userId = req.user!.userId;
     let allowed = false;
-    if (role === 'ADMIN' || role === 'LAB_TECHNICIAN' || role === 'NURSE') allowed = true;
-    else if (role === 'DOCTOR') {
-      allowed = result.labOrder?.orderedById === userId || result.doctorProfile?.userId === userId;
+    if (role === 'ADMIN' || role === 'LAB_TECHNICIAN') allowed = true;
+    else if (role === 'DOCTOR' || role === 'NURSE') {
+      allowed = Boolean(await resolvePatientAccess(userId, role, result.patientProfile.userId));
     } else if (role === 'PATIENT') {
       allowed = result.patientProfile.userId === userId && ['COMPLETED', 'REVIEWED'].includes(result.status);
     }

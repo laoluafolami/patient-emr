@@ -9,6 +9,7 @@ import {
   getAvailableDoctors,
 } from '../controllers/appointmentController';
 import { authenticate, patientOnly, doctorOnly, staffOnly } from '../middleware/auth';
+import { loadSettings } from '../utils/settings';
 
 const router = Router();
 
@@ -33,8 +34,13 @@ router.get('/slots', async (req, res, next) => {
       return;
     }
 
+    const { appointmentDuration, maxPerDay, advanceBookingDays } = await loadSettings();
     const dayStart = new Date(`${date}T00:00:00`);
     const dayEnd = new Date(`${date}T23:59:59.999`);
+    if (dayStart.getTime() > Date.now() + advanceBookingDays * 86400000) {
+      res.status(400).json({ success: false, message: `Appointments can only be booked up to ${advanceBookingDays} days ahead.` });
+      return;
+    }
     const booked = await prisma.appointment.findMany({
       where: { doctorId, status: { not: 'CANCELLED' }, scheduledAt: { gte: dayStart, lte: dayEnd } },
       select: { scheduledAt: true, duration: true },
@@ -43,11 +49,12 @@ router.get('/slots', async (req, res, next) => {
     const now = new Date();
     const slots: Array<{ label: string; scheduledAt: string; available: boolean }> = [];
 
+    const dayFull = booked.length >= maxPerDay;
     for (const [startHour, endHour] of [[9, 12], [14, 17]] as Array<[number, number]>) {
-      for (let minutes = startHour * 60; minutes < endHour * 60; minutes += 30) {
+      for (let minutes = startHour * 60; minutes < endHour * 60; minutes += appointmentDuration) {
         const slotStart = new Date(`${date}T00:00:00`);
         slotStart.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
-        const slotEnd = new Date(slotStart.getTime() + 30 * 60000);
+        const slotEnd = new Date(slotStart.getTime() + appointmentDuration * 60000);
 
         const overlaps = booked.some((apt) => {
           const aptStart = new Date(apt.scheduledAt);
@@ -60,7 +67,7 @@ router.get('/slots', async (req, res, next) => {
         slots.push({
           label,
           scheduledAt: slotStart.toISOString(),
-          available: !overlaps && slotStart.getTime() > now.getTime(),
+          available: !dayFull && !overlaps && slotStart.getTime() > now.getTime(),
         });
       }
     }

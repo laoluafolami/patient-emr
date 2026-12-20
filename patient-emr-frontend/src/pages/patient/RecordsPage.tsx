@@ -39,7 +39,7 @@ const RecordCard: React.FC<{ record: Consultation; open: boolean; onToggle: () =
               {record.doctorProfile?.specialization || 'General practice'} · {formatDay(record.completedAt || record.startedAt)}
             </p>
             <p className="text-sm text-neutral-700 dark:text-neutral-300 mt-1 truncate">
-              {record.diagnosis || record.chiefComplaint || 'Consultation record'}
+              {record.chiefComplaint || 'Consultation record'}
             </p>
           </div>
           <div className="hidden sm:flex flex-col items-end gap-1.5 flex-shrink-0">
