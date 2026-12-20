@@ -358,4 +358,99 @@ router.get('/:id/overview', medicalStaff, async (req: Request, res: Response, ne
   }
 });
 
+// GET /api/patients/:id/audit — every recorded action that touched one patient, newest first
+// (admin only). Logs reference the patient either directly or through one of their clinical
+// records, so the id set covers the patient, their chart records and their visits.
+router.get('/:id/audit', adminOnly, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const patient = await prisma.user.findFirst({
+      where: { id: req.params.id, role: 'PATIENT' },
+      select: { id: true, firstName: true, lastName: true, patientProfile: { select: { id: true, patientId: true } } },
+    });
+    if (!patient) throw new ApiError(404, 'Patient not found.');
+
+    const requested = parseInt(String(req.query.limit ?? ''), 10);
+    const limit = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 500) : 100;
+    const profileId = patient.patientProfile?.id ?? null;
+
+    const idSet = new Set<string>([patient.id]);
+    const visits = await prisma.visit.findMany({ where: { patientId: patient.id }, select: { id: true } });
+    const visitIds = visits.map((v) => v.id);
+    visits.forEach((v) => idSet.add(v.id));
+
+    if (profileId) {
+      const [vitals, consultations, labOrders, labResults, prescriptions, records] = await Promise.all([
+        prisma.vitalSign.findMany({ where: { patientProfileId: profileId }, select: { id: true } }),
+        prisma.consultation.findMany({ where: { patientProfileId: profileId }, select: { id: true } }),
+        prisma.labOrder.findMany({ where: { patientProfileId: profileId }, select: { id: true } }),
+        prisma.labResult.findMany({ where: { patientProfileId: profileId }, select: { id: true } }),
+        prisma.prescription.findMany({ where: { patientProfileId: profileId }, select: { id: true } }),
+        prisma.patientRecord.findMany({ where: { patientProfileId: profileId }, select: { id: true } }),
+      ]);
+      const consultationIds = consultations.map((c) => c.id);
+      const reports = consultationIds.length
+        ? await prisma.report.findMany({ where: { consultationId: { in: consultationIds } }, select: { id: true } })
+        : [];
+      [...vitals, ...consultations, ...labOrders, ...labResults, ...prescriptions, ...records, ...reports].forEach((r) =>
+        idSet.add(r.id)
+      );
+    }
+
+    const OR: any[] = [
+      { resourceId: { in: Array.from(idSet) } },
+      { details: { contains: patient.id } },
+      ...visitIds.slice(0, 30).map((visitId) => ({ details: { contains: visitId } })),
+    ];
+
+    const [events, total, grants] = await Promise.all([
+      prisma.activityLog.findMany({
+        where: { OR },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        select: {
+          id: true,
+          action: true,
+          resource: true,
+          resourceId: true,
+          details: true,
+          ipAddress: true,
+          userAgent: true,
+          createdAt: true,
+          user: { select: { id: true, firstName: true, lastName: true, role: true } },
+        },
+      }),
+      prisma.activityLog.count({ where: { OR } }),
+      prisma.patientAccessGrant.findMany({
+        where: { patientUserId: patient.id },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          reason: true,
+          createdAt: true,
+          expiresAt: true,
+          revokedAt: true,
+          grantedTo: { select: { id: true, firstName: true, lastName: true, role: true } },
+        },
+      }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        patient: {
+          id: patient.id,
+          firstName: patient.firstName,
+          lastName: patient.lastName,
+          chartNumber: patient.patientProfile?.patientId ?? null,
+        },
+        events,
+        grants,
+        total,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 export default router;

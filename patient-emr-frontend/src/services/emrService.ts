@@ -466,10 +466,40 @@ export const messageService = {
   markAllRead: async () => (await apiClient.patch('/messages/read-all')).data,
 };
 
+export interface PatientAuditEvent {
+  id: string;
+  action: string;
+  resource?: string | null;
+  resourceId?: string | null;
+  details?: string | null;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+  createdAt: string;
+  user?: { id: string; firstName: string; lastName: string; role: Role } | null;
+}
+
+export interface PatientAuditGrant {
+  id: string;
+  reason: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt?: string | null;
+  grantedTo: { id: string; firstName: string; lastName: string; role: Role };
+}
+
+export interface PatientAuditData {
+  patient: { id: string; firstName: string; lastName: string; chartNumber?: string | null };
+  events: PatientAuditEvent[];
+  grants: PatientAuditGrant[];
+  total: number;
+}
+
 export const patientService = {
   list: async (params?: Record<string, string | number>) =>
     (await apiClient.get<{ success: boolean; data: { patients: UserBrief[] } }>('/patients', { params })).data.data.patients,
   overview: async (id: string) => (await apiClient.get<{ success: boolean; data: PatientOverview }>(`/patients/${id}/overview`)).data.data,
+  audit: async (id: string, limit = 150) =>
+    (await apiClient.get<{ success: boolean; data: PatientAuditData }>(`/patients/${id}/audit`, { params: { limit } })).data.data,
   lookup: async (q: string) =>
     (await apiClient.get<{ success: boolean; data: { patients: PatientLookupResult[] } }>('/patients/lookup', { params: { q } })).data.data.patients,
   requestEmergencyAccess: async (id: string, reason: string) =>

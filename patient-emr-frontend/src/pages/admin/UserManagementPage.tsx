@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { useApi } from '../../hooks/useApi';
 import { Role, apiMessage, inviteService, userService, StaffInvite, InviteLinkResponse } from '../../services/emrService';
+import PatientAuditFlyout from '../../components/PatientAuditFlyout';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import { useToast, ToastContainer } from '../../components/Toast';
@@ -236,6 +237,9 @@ export const UserManagementPage: React.FC = () => {
   const [resetStep, setResetStep] = useState<'confirm' | 'success'>('confirm');
   const [resetLoading, setResetLoading] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+
+  // Per-patient audit trail flyout
+  const [auditTarget, setAuditTarget] = useState<UserRecord | null>(null);
 
   // Reset two-factor (MFA) modal
   const [mfaTarget, setMfaTarget] = useState<UserRecord | null>(null);
@@ -682,6 +686,11 @@ export const UserManagementPage: React.FC = () => {
                     </td>
                     <td className="px-5 py-3.5">
                       <div className="flex items-center justify-end gap-1">
+                        {u.role === 'PATIENT' && (
+                          <button onClick={() => setAuditTarget(u)} title="Audit trail" className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-orange-500 hover:bg-orange-50 dark:hover:bg-orange-950/30 transition-all">
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                          </button>
+                        )}
                         <button onClick={() => openEdit(u)} title="Edit" className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-all">
                           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
                         </button>
@@ -1201,6 +1210,12 @@ export const UserManagementPage: React.FC = () => {
           </ModalShell>
         )}
       </AnimatePresence>
+
+      <PatientAuditFlyout
+        open={auditTarget !== null}
+        onClose={() => setAuditTarget(null)}
+        patient={auditTarget ? { id: auditTarget.id, firstName: auditTarget.firstName, lastName: auditTarget.lastName, email: auditTarget.email } : null}
+      />
 
       <ToastContainer toasts={toast.toasts} onClose={toast.removeToast} />
     </PageTransition>
