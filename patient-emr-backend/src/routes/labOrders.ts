@@ -12,6 +12,7 @@ import { ApiError } from '../middleware/errorHandler';
 import { requireDoctorProfile, requireString } from '../utils/clinical';
 import { removeUploadedFile, resolveLabFilePath, uploadLabFile } from '../lib/labUploads';
 import { carePatientProfileIds, resolvePatientAccess } from '../utils/access';
+import { notifyLabOrderCreated, notifyLabResultReady, notifyLabResultReviewed } from '../utils/notifications';
 
 const router = Router();
 router.use(authenticate);
@@ -188,6 +189,7 @@ router.post('/', doctorOnly, async (req: Request, res: Response, next: NextFunct
     });
 
     await logActivity(req.user!.userId, 'LAB_ORDER_CREATED', 'lab_orders', order.id, { visitId: visit.id, tests }, req);
+    await notifyLabOrderCreated({ id: order.id, tests, patientName: `${visit.patient.firstName} ${visit.patient.lastName}`.trim() });
     res.status(201).json({
       success: true,
       message: 'Lab order sent. Patient can proceed to the laboratory.',
@@ -296,6 +298,14 @@ router.patch('/results/:resultId', labStaff, uploadSingle, async (req: Request, 
     });
 
     await logActivity(req.user!.userId, 'LAB_RESULT_ENTERED', 'lab_results', result.id, { labOrderId: order.id, hasFile: !!file }, req);
+    if (order_result.status === 'RESULT_READY') {
+      // Only notify once the whole order is complete (the transition to RESULT_READY).
+      await notifyLabResultReady({
+        id: order_result.id,
+        orderedById: order_result.orderedById,
+        patientName: `${order_result.patientProfile.user.firstName} ${order_result.patientProfile.user.lastName}`.trim(),
+      });
+    }
     res.json({
       success: true,
       message: order_result.status === 'RESULT_READY'
@@ -386,6 +396,11 @@ router.post('/:id/review', doctorOnly, async (req: Request, res: Response, next:
     });
 
     await logActivity(req.user!.userId, 'LAB_RESULTS_REVIEWED', 'lab_orders', order.id, { visitId: order.visitId }, req);
+    await notifyLabResultReviewed({
+      id: updated.id,
+      patientId: updated.patientProfile.user.id,
+      doctor: { id: req.user!.userId, firstName: updated.orderedBy.firstName, lastName: updated.orderedBy.lastName, role: 'DOCTOR' },
+    });
     res.json({ success: true, message: 'Results marked as reviewed.', data: { order: updated } });
   } catch (error) {
     next(error);

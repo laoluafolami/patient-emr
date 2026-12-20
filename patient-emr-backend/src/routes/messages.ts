@@ -4,6 +4,8 @@ import { authenticate } from '../middleware/auth';
 import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { requireString } from '../utils/clinical';
+import { emitToUser } from '../lib/realtime';
+import { notifyNewMessage } from '../utils/notifications';
 import { UserRole } from '@prisma/client';
 
 const router = Router();
@@ -106,6 +108,14 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
     });
 
     await logActivity(req.user!.userId, 'MESSAGE_SENT', 'messages', message.id, { receiverId, subject }, req);
+    // Push the message straight to the recipient's open tabs and add a notification entry.
+    emitToUser(receiverId, 'message', { message });
+    await notifyNewMessage({
+      receiverId,
+      receiverRole: receiver.role,
+      sender: { id: message.sender.id, firstName: message.sender.firstName, lastName: message.sender.lastName, role: message.sender.role },
+      message: { id: message.id, subject: message.subject, content: message.content },
+    });
     res.status(201).json({ success: true, message: 'Message sent.', data: { message } });
   } catch (error) {
     next(error);
@@ -119,11 +129,18 @@ router.patch('/:id/read', async (req: Request, res: Response, next: NextFunction
     if (!existing) throw new ApiError(404, 'Message not found.');
     if (existing.receiverId !== req.user!.userId) throw new ApiError(403, 'Only the recipient can mark this message as read.');
 
+    const readAt = new Date();
     const message = await prisma.message.update({
       where: { id: existing.id },
-      data: { isRead: true, readAt: new Date() },
+      data: { isRead: true, readAt },
       include: messageInclude,
     });
+    // The matching "new message" notification is resolved too, so the bell badge stays accurate.
+    await prisma.notification.updateMany({
+      where: { userId: req.user!.userId, type: 'NEW_MESSAGE', refId: message.id, isRead: false },
+      data: { isRead: true, readAt },
+    });
+    emitToUser(req.user!.userId, 'messages-read', { ids: [message.id], all: false });
     res.json({ success: true, data: { message } });
   } catch (error) {
     next(error);
@@ -133,10 +150,16 @@ router.patch('/:id/read', async (req: Request, res: Response, next: NextFunction
 // PATCH /api/messages/read-all — mark every unread received message as read
 router.patch('/read-all', async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const readAt = new Date();
     const result = await prisma.message.updateMany({
       where: { receiverId: req.user!.userId, isRead: false },
-      data: { isRead: true, readAt: new Date() },
+      data: { isRead: true, readAt },
     });
+    await prisma.notification.updateMany({
+      where: { userId: req.user!.userId, type: 'NEW_MESSAGE', isRead: false },
+      data: { isRead: true, readAt },
+    });
+    emitToUser(req.user!.userId, 'messages-read', { ids: [], all: true });
     res.json({ success: true, message: `${result.count} message(s) marked as read.`, data: { updated: result.count } });
   } catch (error) {
     next(error);

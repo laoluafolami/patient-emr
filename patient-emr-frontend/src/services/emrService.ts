@@ -529,6 +529,33 @@ export const messageService = {
   markAllRead: async () => (await apiClient.patch('/messages/read-all')).data,
 };
 
+export interface AppNotification {
+  id: string;
+  userId: string;
+  type: string;
+  title: string;
+  body: string;
+  link?: string | null;
+  refId?: string | null;
+  isRead: boolean;
+  readAt?: string | null;
+  createdAt: string;
+}
+
+export const notificationService = {
+  list: async (params?: { limit?: number; unread?: boolean }) => {
+    const query = new URLSearchParams();
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.unread) query.set('unread', 'true');
+    const qs = query.toString();
+    return (await apiClient.get<{ success: boolean; data: { notifications: AppNotification[]; unreadCount: number } }>(`/notifications${qs ? `?${qs}` : ''}`)).data.data;
+  },
+  unreadCount: async () => (await apiClient.get<{ success: boolean; data: { unreadCount: number } }>('/notifications/unread-count')).data.data.unreadCount,
+  markRead: async (id: string) => (await apiClient.patch(`/notifications/${id}/read`)).data,
+  markAllRead: async () => (await apiClient.patch('/notifications/read-all')).data,
+  dismiss: async (id: string) => (await apiClient.delete(`/notifications/${id}`)).data,
+};
+
 export interface PatientAuditEvent {
   id: string;
   action: string;

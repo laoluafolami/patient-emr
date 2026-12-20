@@ -4,6 +4,12 @@ import { ApiError } from '../middleware/errorHandler';
 import { AppointmentStatus } from '@prisma/client';
 import { logActivity } from '../middleware/activityLogger';
 import { assertSlotBookable, listSlots, offerWaitlistForDoctor } from '../utils/scheduling';
+import {
+  notifyAppointmentBooked,
+  notifyAppointmentCancelled,
+  notifyAppointmentRescheduled,
+  notifyWaitlistOffers,
+} from '../utils/notifications';
 
 const appointmentInclude = {
   patient: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } },
@@ -80,6 +86,11 @@ export const createAppointment = async (req: Request, res: Response, next: NextF
       scheduledAt: scheduled.toISOString(),
       bookedByRole: role,
     }, req);
+    await notifyAppointmentBooked(
+      { ...appointment, doctor: appointment.doctor ? { ...appointment.doctor, role: 'DOCTOR' } : null, patient: { ...appointment.patient, role: 'PATIENT' } },
+      req.user!.userId,
+      role
+    );
 
     res.status(201).json({
       success: true,
@@ -316,9 +327,13 @@ export const updateAppointment = async (req: Request, res: Response, next: NextF
       to: updatedAppointment.status,
     }, req);
 
+    if (updatedAppointment.status === 'CANCELLED' && appointment.status !== 'CANCELLED') {
+      await notifyAppointmentCancelled(updatedAppointment, userId);
+    }
     const offered = updatedAppointment.status === 'CANCELLED' && appointment.status !== 'CANCELLED'
       ? await offerWaitlistForDoctor(updatedAppointment.doctorId)
       : [];
+    if (offered.length > 0) await notifyWaitlistOffers(offered, updatedAppointment.doctor);
 
     res.json({
       success: true,
@@ -341,7 +356,10 @@ export const deleteAppointment = async (req: Request, res: Response, next: NextF
     const userRole = req.user!.role;
     const cancelReason = req.body?.reason ? String(req.body.reason).trim().slice(0, 300) : null;
 
-    const appointment = await prisma.appointment.findUnique({ where: { id } });
+    const appointment = await prisma.appointment.findUnique({
+      where: { id },
+      include: { patient: { select: { id: true, firstName: true, lastName: true } }, doctor: { select: { id: true, firstName: true, lastName: true } } },
+    });
     if (!appointment) throw new ApiError(404, 'Appointment not found');
 
     const canDelete =
@@ -377,8 +395,10 @@ export const deleteAppointment = async (req: Request, res: Response, next: NextF
       reason: cancelled.cancelReason,
       cancelledByRole: userRole,
     }, req);
+    await notifyAppointmentCancelled({ ...cancelled, patient: appointment.patient, doctor: appointment.doctor }, userId);
 
     const offered = await offerWaitlistForDoctor(appointment.doctorId);
+    if (offered.length > 0) await notifyWaitlistOffers(offered, appointment.doctor);
 
     res.json({
       success: true,
@@ -453,8 +473,13 @@ export const rescheduleAppointment = async (req: Request, res: Response, next: N
       toDoctorId: targetDoctorId,
       byRole: userRole,
     }, req);
+    await notifyAppointmentRescheduled(
+      { ...updated, doctor: updated.doctor ? { ...updated.doctor, role: 'DOCTOR' } : null, patient: { ...updated.patient, role: 'PATIENT' } },
+      userId,
+      { scheduledAt: appointment.scheduledAt, doctorId: appointment.doctorId }
+    );
 
-    res.json({ success: true, message: 'Appointment rescheduled successfully', data: updated });
+    res.status(200).json({ success: true, message: 'Appointment rescheduled successfully', data: updated });
   } catch (error) {
     next(error);
   }

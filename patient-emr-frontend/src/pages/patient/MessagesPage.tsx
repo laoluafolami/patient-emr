@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import { AnimatePresence, ErrorPanel, PageLoader, motion, staggerContainer } from '../../components/motion';
 import { useAuth } from '../../context/AuthContext';
+import { REALTIME_EVENT } from '../../context/NotificationContext';
 import { useApi } from '../../hooks/useApi';
 import { apiMessage, Contact, formatDate, fullName, Message, messageService, relativeTime } from '../../services/emrService';
 
@@ -20,6 +21,16 @@ export const MessagesPage: React.FC = () => {
   const contacts = useMemo(() => contactsData || [], [contactsData]);
   const unreadCount = data?.unreadCount || 0;
   const selectedMessage = messages.find((m) => m.id === selectedId) || null;
+
+  // Live inbox: reload when a new message or a read receipt arrives over the stream.
+  useEffect(() => {
+    const onRealtime = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail?.type === 'message' || detail?.type === 'messages-read') reload();
+    };
+    window.addEventListener(REALTIME_EVENT, onRealtime);
+    return () => window.removeEventListener(REALTIME_EVENT, onRealtime);
+  }, [reload]);
 
   if (loading) return <PageLoader label="Loading your messages…" />;
   if (error || !data) return <ErrorPanel message={error || 'Inbox unavailable.'} onRetry={reload} />;

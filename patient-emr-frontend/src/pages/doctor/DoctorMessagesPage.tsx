@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ToastContainer, useToast } from '../../components/Toast';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import {
@@ -12,6 +12,7 @@ import {
 } from '../../components/motion';
 import { useApi } from '../../hooks/useApi';
 import { useAuth } from '../../context/AuthContext';
+import { REALTIME_EVENT } from '../../context/NotificationContext';
 import {
   messageService,
   apiMessage,
@@ -60,6 +61,16 @@ export const DoctorMessagesPage: React.FC = () => {
       ),
     [data?.messages]
   );
+
+  // Live inbox: reload when a new message or a read receipt arrives over the stream.
+  useEffect(() => {
+    const onRealtime = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail?.type === 'message' || detail?.type === 'messages-read') reload();
+    };
+    window.addEventListener(REALTIME_EVENT, onRealtime);
+    return () => window.removeEventListener(REALTIME_EVENT, onRealtime);
+  }, [reload]);
 
   if (loading) return <PageLoader label="Loading messages…" />;
   if (error || !data) return <ErrorPanel message={error || 'Messages unavailable.'} onRetry={reload} />;

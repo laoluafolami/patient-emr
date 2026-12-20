@@ -5,7 +5,9 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Logo } from '../components/Logo';
 import { SessionNotice, SessionExpiryModal } from '../components/SessionGuard';
-import { messageService, appointmentService, visitService, labOrderService, Message } from '../services/emrService';
+import { NotificationBell } from '../components/NotificationBell';
+import { REALTIME_EVENT } from '../context/NotificationContext';
+import { messageService, appointmentService, visitService, labOrderService } from '../services/emrService';
 
 /* ─────────────────────────────────────────────────────────────
    NAV ITEM TYPES
@@ -332,50 +334,13 @@ const TopBar: React.FC<{
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const config = roleConfig[role];
-  const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
-  const [inbox, setInbox] = useState<Message[]>([]);
-  const [inboxLoading, setInboxLoading] = useState(true);
-
-  const loadInbox = React.useCallback(async () => {
-    try {
-      const data = await messageService.list();
-      setInbox(data.messages.filter((m) => !m.isRead));
-    } catch {
-      setInbox([]);
-    } finally {
-      setInboxLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadInbox();
-    const timer = window.setInterval(loadInbox, 60000);
-    return () => window.clearInterval(timer);
-  }, [loadInbox]);
-
-  useEffect(() => {
-    if (notifOpen) loadInbox();
-  }, [notifOpen, loadInbox]);
-
-  const timeAgo = (iso: string) => {
-    const diff = Math.max(0, Date.now() - new Date(iso).getTime());
-    const mins = Math.floor(diff / 60000);
-    if (mins < 1) return 'just now';
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    return `${Math.floor(hrs / 24)}d ago`;
-  };
-
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) setNotifOpen(false);
       if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) setUserMenuOpen(false);
       if (searchRef.current && !searchRef.current.contains(e.target as Node)) setSearchOpen(false);
     };
@@ -422,70 +387,8 @@ const TopBar: React.FC<{
             <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-200 dark:bg-neutral-700 font-mono">⌘K</kbd>
           </button>
 
-          {/* Notifications */}
-          <div ref={notifRef} className="relative">
-            <button onClick={() => setNotifOpen(!notifOpen)} className="relative w-9 h-9 rounded-xl flex items-center justify-center text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-all">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg>
-              <span className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${config.accent} ring-2 ring-white dark:ring-neutral-900`} />
-            </button>
-            <AnimatePresence>
-            {notifOpen && (
-              <motion.div
-                initial={{ opacity: 0, y: -6, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.97 }}
-                transition={{ duration: 0.16, ease: 'easeOut' }}
-                className="absolute right-0 top-full mt-2 w-80 clay rounded-2xl shadow-elevation-4 overflow-hidden z-50 origin-top-right"
-              >
-                <div className="p-4 border-b border-neutral-100 dark:border-neutral-800 flex items-center justify-between">
-                  <h3 className="font-semibold text-sm text-neutral-900 dark:text-white">Notifications</h3>
-                  {inbox.length > 0 && (
-                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full text-white bg-gradient-to-r ${config.gradient}`}>{inbox.length} new</span>
-                  )}
-                </div>
-                <div className="divide-y divide-neutral-50 dark:divide-neutral-800 max-h-80 overflow-y-auto">
-                  {inboxLoading ? (
-                    <div className="p-4 space-y-3">
-                      <div className="h-3 w-2/3 rounded bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
-                      <div className="h-3 w-1/2 rounded bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
-                    </div>
-                  ) : inbox.length === 0 ? (
-                    <div className="p-6 text-center">
-                      <p className="text-2xl mb-1">🔔</p>
-                      <p className="text-xs text-neutral-500 dark:text-neutral-400">You're all caught up. Unread messages appear here.</p>
-                    </div>
-                  ) : (
-                    inbox.slice(0, 5).map((m) => (
-                      <button
-                        key={m.id}
-                        onClick={() => { setNotifOpen(false); navigate(`/${role.toLowerCase()}/messages`); }}
-                        className="w-full flex items-start gap-3 p-4 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors text-left"
-                      >
-                        <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-primary-100 to-primary-50 dark:from-primary-900/40 dark:to-primary-950/40 flex items-center justify-center text-sm flex-shrink-0">💬</span>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs font-semibold text-neutral-800 dark:text-neutral-200 truncate">
-                            {m.sender ? `${m.sender.firstName} ${m.sender.lastName}` : 'New message'}
-                          </p>
-                          <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed line-clamp-2">{m.subject || m.content}</p>
-                          <p className="text-[10px] text-neutral-400 mt-0.5">{timeAgo(m.createdAt)}</p>
-                        </div>
-                        <div className={`w-2 h-2 rounded-full flex-shrink-0 mt-1 ${config.accent}`} />
-                      </button>
-                    ))
-                  )}
-                </div>
-                <div className="p-3 text-center border-t border-neutral-100 dark:border-neutral-800">
-                  <button
-                    onClick={() => { setNotifOpen(false); navigate(`/${role.toLowerCase()}/messages`); }}
-                    className={`text-xs font-semibold ${config.accentText} hover:underline`}
-                  >
-                    View all messages
-                  </button>
-                </div>
-              </motion.div>
-            )}
-            </AnimatePresence>
-          </div>
+          {/* Live notifications */}
+          <NotificationBell role={role} />
 
           {/* Theme toggle */}
           <button onClick={toggleTheme} className="w-9 h-9 rounded-xl flex items-center justify-center text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-all" aria-label="Toggle theme">
@@ -655,9 +558,13 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
       if (!cancelled) setBadges(next);
     };
     loadBadges();
+    // New messages / read receipts arrive over SSE — refresh the sidebar badge straight away.
+    const onRealtime = () => { loadBadges(); };
+    window.addEventListener(REALTIME_EVENT, onRealtime);
     const timer = window.setInterval(loadBadges, 60000);
     return () => {
       cancelled = true;
+      window.removeEventListener(REALTIME_EVENT, onRealtime);
       window.clearInterval(timer);
     };
   }, [role, location.pathname]);

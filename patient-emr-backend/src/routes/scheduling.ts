@@ -5,6 +5,11 @@ import { authenticate, authorize } from '../middleware/auth';
 import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { assertSlotBookable, offerWaitlistForDoctor, parseDayWindow } from '../utils/scheduling';
+import {
+  notifyAppointmentBooked,
+  notifyDoctorLeave,
+  notifyWaitlistOffers,
+} from '../utils/notifications';
 
 const router = Router();
 router.use(authenticate);
@@ -106,6 +111,8 @@ router.post('/leaves', LEAVE_STAFF, async (req: Request, res: Response, next: Ne
     });
 
     const offered = conflicts.length > 0 ? await offerWaitlistForDoctor(doctorId, 3) : [];
+    await notifyDoctorLeave(leave, doctor, conflicts, req.user!.userId);
+    if (offered.length > 0) await notifyWaitlistOffers(offered, { id: doctor.id, firstName: doctor.firstName, lastName: doctor.lastName });
 
     await logActivity(req.user!.userId, 'DOCTOR_LEAVE_SET', 'doctor_leaves', leave.id, {
       doctorId,
@@ -292,6 +299,7 @@ router.post('/waitlist/:id/book', async (req: Request, res: Response, next: Next
       doctorId,
       scheduledAt: scheduled.toISOString(),
     }, req);
+    await notifyAppointmentBooked({ ...appointment, doctor: { ...doctor, role: 'DOCTOR' } }, req.user!.userId, role);
 
     res.status(201).json({ success: true, message: 'Waitlist patient booked.', data: { appointment, entry: { ...entry, status: 'BOOKED', appointmentId: appointment.id } } });
   } catch (error) {
