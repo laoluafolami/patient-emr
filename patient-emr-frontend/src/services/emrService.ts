@@ -662,13 +662,29 @@ export interface OrganisationInfo {
   slug: string;
   plan: string;
   createdAt?: string;
+  displayName?: string | null;
+  logoUrl?: string | null;
+  primaryColor?: string | null;
+  currency?: string;
+  billingEmail?: string | null;
+  dataRetentionDays?: number;
+}
+
+export interface OrganisationUpdate {
+  name?: string;
+  displayName?: string | null;
+  logoUrl?: string | null;
+  primaryColor?: string;
 }
 
 export const organisationService = {
   get: async () =>
     (await apiClient.get<{ success: boolean; data: { organisation: OrganisationInfo } }>('/organisation')).data.data.organisation,
-  update: async (name: string) =>
-    (await apiClient.patch<{ success: boolean; data: { organisation: OrganisationInfo } }>('/organisation', { name })).data,
+  update: async (payload: string | OrganisationUpdate) =>
+    (await apiClient.patch<{ success: boolean; data: { organisation: OrganisationInfo } }>(
+      '/organisation',
+      typeof payload === 'string' ? { name: payload } : payload
+    )).data,
 };
 
 export const systemService = {

@@ -18,6 +18,7 @@ export const LandingNavbar: React.FC = () => {
     { label: 'Patient Journey', href: '#journey' },
     { label: 'Features', href: '#features' },
     { label: 'How It Works', href: '#how-it-works' },
+    { label: 'Pricing', href: '#pricing' },
     { label: 'Roles', href: '#roles' },
     { label: 'Security', href: '#security' },
   ];
@@ -71,9 +72,16 @@ export const LandingNavbar: React.FC = () => {
 
             <Link
               to="/login"
-              className="hidden sm:inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-primary-500 to-secondary-500 hover:from-primary-600 hover:to-secondary-600 shadow-elevation-2 hover:shadow-elevation-3 transition-all duration-300 hover:scale-[1.03]"
+              className="hidden md:inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm text-neutral-700 dark:text-neutral-200 hover:text-primary-600 dark:hover:text-primary-400 transition-colors duration-200"
             >
               Sign In
+            </Link>
+
+            <Link
+              to="/signup"
+              className="hidden sm:inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-primary-500 to-secondary-500 hover:from-primary-600 hover:to-secondary-600 shadow-elevation-2 hover:shadow-elevation-3 transition-all duration-300 hover:scale-[1.03]"
+            >
+              Start Free Trial
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
               </svg>
@@ -111,10 +119,18 @@ export const LandingNavbar: React.FC = () => {
                   {link.label}
                 </a>
               ))}
-              <div className="pt-2 border-t border-neutral-100 dark:border-neutral-700">
+              <div className="pt-2 border-t border-neutral-100 dark:border-neutral-700 space-y-2">
+                <Link
+                  to="/signup"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex items-center justify-center gap-2 w-full px-4 py-3 rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-primary-500 to-secondary-500"
+                >
+                  Start 30-day Free Trial
+                </Link>
                 <Link
                   to="/login"
-                  className="flex items-center justify-center gap-2 w-full px-4 py-3 rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-primary-500 to-secondary-500"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex items-center justify-center gap-2 w-full px-4 py-3 rounded-xl font-semibold text-sm text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/20"
                 >
                   Sign In to Your Account
                 </Link>

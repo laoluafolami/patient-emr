@@ -36,10 +36,28 @@ export interface SignupPayload {
   email: string;
   password: string;
   phone?: string;
+  /** Optional clinic subdomain; the server derives one from the clinic name when omitted. */
+  slug?: string;
   planCode: string;
   cycle: Cycle;
   currency: Currency;
   acceptedTerms: boolean;
+}
+
+export interface SignupResponse {
+  token: string;
+  expiresAt: string;
+  organisation: {
+    id: string;
+    name: string;
+    displayName: string | null;
+    slug: string;
+    plan: string;
+    status: string;
+    trialEndsAt: string | null;
+    primaryColor: string | null;
+  };
+  user: { id: string; email: string; firstName: string; lastName: string; role: string; status: string };
 }
 
 export interface SubscriptionOverview {
@@ -63,6 +81,9 @@ export interface SubscriptionOverview {
   trialDays: number;
   graceDays: number;
   retentionOptions: number[];
+  checkoutEnabled: boolean;
+  supportEmail: string;
+  platformName: string;
 }
 
 const unwrap = <T,>(p: Promise<{ data: { data: T } }>): Promise<T> => p.then((r) => r.data.data);
@@ -92,7 +113,7 @@ export const publicService = {
   getPlans: () => unwrap<PublicPlansResponse>(apiClient.get('/public/plans')),
   getPlatform: () => unwrap<{ platformName: string; supportEmail: string; defaultCurrency: Currency; usdRateNgn: number; trialDays: number }>(apiClient.get('/public/platform')),
   getBranding: (slug: string) => unwrap<ClinicBranding | null>(apiClient.get(`/public/branding/${encodeURIComponent(slug)}`)),
-  signup: (payload: SignupPayload) => apiClient.post('/public/signup', payload).then((r) => r.data.data as { token: string; expiresAt: string; organisation: { slug: string; name: string }; user: unknown }),
+  signup: (payload: SignupPayload) => apiClient.post('/public/signup', payload).then((r) => r.data.data as SignupResponse),
 };
 
 export const subscriptionService = {

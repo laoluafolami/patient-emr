@@ -14,6 +14,7 @@ import LoginPage from './pages/auth/LoginPage';
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
 import ResetPasswordPage from './pages/auth/ResetPasswordPage';
 import AcceptInvitePage from './pages/auth/AcceptInvitePage';
+import SignupPage from './pages/auth/SignupPage';
 
 // Dashboard redirect
 import DashboardRedirect from './pages/DashboardRedirect';
@@ -45,6 +46,7 @@ function App() {
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/accept-invite" element={<AcceptInvitePage />} />
+            <Route path="/signup" element={<SignupPage />} />
 
             {/* Smart dashboard redirect — routes by role */}
             <Route

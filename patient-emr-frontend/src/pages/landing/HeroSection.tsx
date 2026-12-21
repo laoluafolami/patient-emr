@@ -223,30 +223,34 @@ export const HeroSection: React.FC = () => {
 
             {/* Subheadline */}
             <p className="text-lg text-neutral-600 dark:text-neutral-400 leading-relaxed mb-8 max-w-lg">
-              One platform. Six roles. One connected patient journey. MediCore EMR brings front desk, nursing station, doctors, laboratory, patients and administrators together in a beautifully unified experience — from HMO check-in to reviewed lab results.
+              One platform. Six roles. One connected patient journey. MediCore EMR brings front desk, nursing station, doctors, laboratory, pharmacy, accounts, patients and administrators together in a beautifully unified experience — from HMO check-in to reviewed lab results, with card billing and multi-branch built in.
             </p>
 
             {/* CTA buttons */}
-            <div className="flex flex-col sm:flex-row gap-4 mb-10">
+            <div className="flex flex-col sm:flex-row gap-4 mb-4">
+              <Link
+                to="/signup"
+                className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-2xl font-bold text-white bg-gradient-to-r from-primary-500 to-secondary-500 hover:from-primary-600 hover:to-secondary-600 shadow-elevation-3 hover:shadow-elevation-4 transition-all duration-300 hover:scale-[1.03] animate-glow text-base"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+                Start 30-Day Free Trial
+              </Link>
               <Link
                 to="/login"
-                className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-2xl font-bold text-white bg-gradient-to-r from-primary-500 to-secondary-500 hover:from-primary-600 hover:to-secondary-600 shadow-elevation-3 hover:shadow-elevation-4 transition-all duration-300 hover:scale-[1.03] animate-glow text-base"
+                className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-2xl font-semibold text-neutral-700 dark:text-neutral-200 bg-white/80 dark:bg-neutral-800/80 backdrop-blur-sm border border-neutral-200 dark:border-neutral-700 hover:border-primary-300 dark:hover:border-primary-700 shadow-elevation-1 hover:shadow-elevation-2 transition-all duration-300 hover:scale-[1.02] text-base"
               >
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
                 </svg>
                 Sign In to Dashboard
               </Link>
-              <a
-                href="#features"
-                className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-2xl font-semibold text-neutral-700 dark:text-neutral-200 bg-white/80 dark:bg-neutral-800/80 backdrop-blur-sm border border-neutral-200 dark:border-neutral-700 hover:border-primary-300 dark:hover:border-primary-700 shadow-elevation-1 hover:shadow-elevation-2 transition-all duration-300 hover:scale-[1.02] text-base"
-              >
-                Explore Features
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                </svg>
-              </a>
             </div>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-8">
+              No card needed to start · Full access for 30 days ·{' '}
+              <a href="#pricing" className="font-semibold text-primary-600 dark:text-primary-400 hover:underline">See plans &amp; pricing ↓</a>
+            </p>
 
             {/* Trust badges */}
             <div className="flex flex-wrap items-center gap-4">

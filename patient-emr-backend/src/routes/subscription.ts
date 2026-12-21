@@ -177,7 +177,7 @@ router.post('/checkout', async (req: Request, res: Response, next: NextFunction)
           currency,
           reference,
           channels: ['card'],
-          callback_url: `${origin}/admin/settings?tab=billing&reference=${encodeURIComponent(reference)}`,
+          callback_url: `${origin}/admin/subscription?reference=${encodeURIComponent(reference)}`,
           metadata: {
             kind: 'platform_subscription',
             organisationId,

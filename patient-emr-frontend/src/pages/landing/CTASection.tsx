@@ -47,29 +47,26 @@ export const CTASection: React.FC = () => {
           </h2>
 
           <p className="text-xl text-white/80 mb-10 max-w-2xl mx-auto leading-relaxed">
-            Join the future of healthcare management. Contact your system administrator to get your account set up and start delivering better care today.
+            Sign your clinic up online in minutes. Pick a plan, get your own clinic workspace on <span className="font-semibold text-white">yourclinic.medicore.health</span>, invite your team and enjoy a 30-day free trial — pay by card in Naira or Dollars only when you are ready.
           </p>
 
           {/* CTA buttons */}
           <div className="flex flex-col sm:flex-row gap-4 justify-center mb-12">
             <Link
-              to="/login"
+              to="/signup"
               className="inline-flex items-center justify-center gap-3 px-10 py-4 rounded-2xl font-bold text-primary-600 bg-white hover:bg-neutral-50 shadow-elevation-4 hover:shadow-elevation-4 transition-all duration-300 hover:scale-[1.03] text-lg"
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
-              Sign In Now
+              Start Your Free Trial
             </Link>
-            <a
-              href="#features"
+            <Link
+              to="/login"
               className="inline-flex items-center justify-center gap-3 px-10 py-4 rounded-2xl font-bold text-white bg-white/20 backdrop-blur-sm border border-white/30 hover:bg-white/30 transition-all duration-300 hover:scale-[1.02] text-lg"
             >
-              Learn More
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-              </svg>
-            </a>
+              Sign In
+            </Link>
           </div>
 
           {/* Trust row */}
@@ -77,6 +74,7 @@ export const CTASection: React.FC = () => {
             {[
               { icon: '🔒', text: 'No credit card required' },
               { icon: '⚡', text: 'Instant access after setup' },
+              { icon: '💳', text: 'Card payments in ₦ or $' },
               { icon: '🛡️', text: 'HIPAA compliant' },
               { icon: '💚', text: '99.9% uptime guarantee' },
             ].map((item) => (
