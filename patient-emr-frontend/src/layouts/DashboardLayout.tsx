@@ -24,7 +24,7 @@ export interface NavItem {
 interface DashboardLayoutProps {
   children: React.ReactNode;
   navItems: NavItem[];
-  role: 'PATIENT' | 'DOCTOR' | 'NURSE' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN';
+  role: 'PATIENT' | 'DOCTOR' | 'NURSE' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN' | 'ACCOUNTS' | 'PHARMACIST';
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -90,6 +90,26 @@ const roleConfig = {
     accentBorder: 'border-fuchsia-200 dark:border-fuchsia-800/60',
     emoji: '🧪',
     activeClass: 'bg-fuchsia-50 dark:bg-fuchsia-950/40 text-fuchsia-700 dark:text-fuchsia-300 border-r-2 border-fuchsia-500',
+  },
+  ACCOUNTS: {
+    label: 'Accounts & Finance',
+    gradient: 'from-emerald-500 to-teal-400',
+    accent: 'bg-emerald-500',
+    accentLight: 'bg-emerald-50 dark:bg-emerald-950/40',
+    accentText: 'text-emerald-600 dark:text-emerald-400',
+    accentBorder: 'border-emerald-200 dark:border-emerald-800/60',
+    emoji: '💳',
+    activeClass: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-r-2 border-emerald-500',
+  },
+  PHARMACIST: {
+    label: 'Pharmacy Portal',
+    gradient: 'from-teal-500 to-green-400',
+    accent: 'bg-teal-500',
+    accentLight: 'bg-teal-50 dark:bg-teal-950/40',
+    accentText: 'text-teal-600 dark:text-teal-400',
+    accentBorder: 'border-teal-200 dark:border-teal-800/60',
+    emoji: '💊',
+    activeClass: 'bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border-r-2 border-teal-500',
   },
 };
 

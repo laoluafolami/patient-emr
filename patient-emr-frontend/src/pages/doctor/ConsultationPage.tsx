@@ -31,6 +31,7 @@ import {
 } from '../../services/emrService';
 import { PatientAvatar, StatusPill, ageFrom, whenTime } from '../clinical/ui';
 import { LabOrderPanel, labHasOutstanding } from './LabOrderPanel';
+import { PrescriptionPanel } from './PrescriptionPanel';
 
 type ConsultStep = 'select' | 'active' | 'complete';
 
@@ -325,7 +326,11 @@ export const ConsultationPage: React.FC = () => {
         await consultationService.update(consultationId, fields);
         const res = await visitService.complete(visit.id, { diagnosis: fields.diagnosis, notes: fields.notes });
         setVisit((prev) => (prev ? { ...res.data.visit, patient: prev.patient } : res.data.visit));
-        success('Visit completed. The consultation is signed and saved to the patient record.');
+        success(
+          res.data.visit.status === 'AWAITING_PHARMACY'
+            ? 'Visit signed. Medication is with the pharmacy — the patient collects it once paid (or HMO-approved).'
+            : 'Visit completed. The consultation is signed and saved to the patient record.'
+        );
       } else {
         await consultationService.update(consultationId, { ...fields, status: 'completed' });
         success('Consultation completed and saved to the patient record.');
@@ -652,10 +657,16 @@ export const ConsultationPage: React.FC = () => {
                       className={inputClass} />
                   </div>
 
+                  <PrescriptionPanel
+                    patientId={selectedPatient?.id ?? null}
+                    visitId={visit?.id ?? null}
+                    onToast={(kind, message) => (kind === 'success' ? success(message) : toastError(message))}
+                  />
+
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 uppercase tracking-wide mb-2">Prescription / Treatment Plan</label>
+                    <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 uppercase tracking-wide mb-2">Other treatments / plan notes (optional)</label>
                     <textarea value={prescription} onChange={(e) => setPrescription(e.target.value)} rows={3}
-                      placeholder="Medications, dosages, and treatment instructions..."
+                      placeholder="Advice, non-drug treatments, referrals or anything not on the pharmacy formulary..."
                       className={`${inputClass} resize-none`} />
                   </div>
 

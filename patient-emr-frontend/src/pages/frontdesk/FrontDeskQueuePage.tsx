@@ -27,7 +27,7 @@ const FILTERS: Array<{ key: FilterKey; label: string; match: (s: VisitStatus) =>
   { key: 'active', label: 'In clinic', match: (s) => !['COMPLETED', 'CANCELLED'].includes(s) },
   { key: 'WAITING', label: 'Waiting for vitals', match: (s) => s === 'WAITING' },
   { key: 'TRIAGED', label: 'Ready for doctor', match: (s) => s === 'TRIAGED' },
-  { key: 'IN_CARE', label: 'With doctor / lab', match: (s) => ['ASSIGNED', 'IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW'].includes(s) },
+  { key: 'IN_CARE', label: 'With doctor / lab / pharmacy', match: (s) => ['ASSIGNED', 'IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW', 'AWAITING_PHARMACY'].includes(s) },
   { key: 'done', label: "Today's finished", match: (s) => s === 'COMPLETED' },
 ];
 
@@ -59,10 +59,10 @@ export const FrontDeskQueuePage: React.FC = () => {
   const stats = useMemo(() => {
     const count = (s: VisitStatus[]) => today.filter((v) => s.includes(v.status)).length;
     return {
-      inClinic: count(['WAITING', 'TRIAGED', 'ASSIGNED', 'IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW']),
+      inClinic: count(['WAITING', 'TRIAGED', 'ASSIGNED', 'IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW', 'AWAITING_PHARMACY']),
       waiting: count(['WAITING']),
       ready: count(['TRIAGED']),
-      care: count(['ASSIGNED', 'IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW']),
+      care: count(['ASSIGNED', 'IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW', 'AWAITING_PHARMACY']),
       done: count(['COMPLETED']),
     };
   }, [today]);
@@ -466,13 +466,14 @@ export const FrontDeskQueuePage: React.FC = () => {
                 </div>
               )}
 
-              {['IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW'].includes(selected.status) && selected.doctor && (
+              {['IN_CONSULTATION', 'IN_LAB', 'AWAITING_REVIEW', 'AWAITING_PHARMACY'].includes(selected.status) && selected.doctor && (
                 <div className="rounded-2xl border border-violet-200 dark:border-violet-800/60 bg-violet-50 dark:bg-violet-950/30 p-4 text-sm text-violet-800 dark:text-violet-200">
                   <p className="font-semibold">Currently with Dr. {fullName(selected.doctor)}</p>
                   <p className="text-xs mt-0.5 opacity-80">
                     {selected.status === 'IN_CONSULTATION' && 'Consultation in progress.'}
                     {selected.status === 'IN_LAB' && 'Sent to the laboratory for tests.'}
                     {selected.status === 'AWAITING_REVIEW' && 'Lab results are ready — doctor reviewing with the patient.'}
+                    {selected.status === 'AWAITING_PHARMACY' && 'Consultation signed. The patient is collecting medication from the pharmacy.'}
                   </p>
                 </div>
               )}

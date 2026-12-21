@@ -94,6 +94,7 @@ const ACTIVE_STATUSES: VisitStatus[] = [
   'IN_CONSULTATION',
   'IN_LAB',
   'AWAITING_REVIEW',
+  'AWAITING_PHARMACY',
 ];
 
 const parseDay = (value: unknown): { gte: Date; lte: Date } | undefined => {
@@ -570,6 +571,12 @@ router.post('/:id/complete', doctorOnly, async (req: Request, res: Response, nex
     });
     if (pendingLabs > 0) throw new ApiError(409, 'Review all lab results before completing this visit.');
 
+    // Medication sent to the pharmacy keeps the visit open until it is dispensed (and paid, unless HMO-approved).
+    const pendingPharmacy = await prisma.prescriptionDispense.count({
+      where: { visitId: visit.id, status: { in: ['PENDING', 'PARTIAL'] } },
+    });
+    const nextStatus: VisitStatus = pendingPharmacy > 0 ? 'AWAITING_PHARMACY' : 'COMPLETED';
+
     const data: any = { status: 'completed', completedAt: new Date() };
     for (const field of ['diagnosis', 'notes'] as const) {
       if (req.body[field] !== undefined) data[field] = req.body[field] === null ? null : String(req.body[field]);
@@ -581,7 +588,10 @@ router.post('/:id/complete', doctorOnly, async (req: Request, res: Response, nex
     const { updated, updatedConsultation } = await prisma.$transaction(async (tx) => {
       const claimed = await tx.visit.updateMany({
         where: { id: visit.id, status: { in: ['IN_CONSULTATION', 'AWAITING_REVIEW'] } },
-        data: { status: 'COMPLETED', completedAt: new Date() },
+        data:
+          nextStatus === 'AWAITING_PHARMACY'
+            ? { status: 'AWAITING_PHARMACY' }
+            : { status: 'COMPLETED', completedAt: new Date() },
       });
       if (claimed.count === 0) throw new ApiError(409, 'This visit is no longer active.');
       const savedConsultation = await tx.consultation.update({ where: { id: consultation.id }, data });
@@ -592,8 +602,15 @@ router.post('/:id/complete', doctorOnly, async (req: Request, res: Response, nex
       return { updated: visitRow, updatedConsultation: savedConsultation };
     });
 
-    await logActivity(req.user!.userId, 'VISIT_COMPLETED', 'visits', visit.id, { consultationId: consultation.id }, req);
-    res.json({ success: true, message: 'Visit completed.', data: { visit: updated, consultation: updatedConsultation } });
+    await logActivity(req.user!.userId, 'VISIT_COMPLETED', 'visits', visit.id, { consultationId: consultation.id, awaitingPharmacy: nextStatus === 'AWAITING_PHARMACY' }, req);
+    res.json({
+      success: true,
+      message:
+        nextStatus === 'AWAITING_PHARMACY'
+          ? 'Consultation signed. The visit stays open until the pharmacy dispenses the medication.'
+          : 'Visit completed.',
+      data: { visit: updated, consultation: updatedConsultation },
+    });
   } catch (error) {
     next(error);
   }
@@ -624,6 +641,10 @@ router.post('/:id/cancel', async (req: Request, res: Response, next: NextFunctio
       if (claimed.count === 0) throw new ApiError(409, 'This visit can no longer be cancelled.');
       await tx.labOrder.updateMany({
         where: { visitId: visit.id, status: { in: ['ORDERED', 'SAMPLE_COLLECTED', 'RESULT_READY'] } },
+        data: { status: 'CANCELLED' },
+      });
+      await tx.prescriptionDispense.updateMany({
+        where: { visitId: visit.id, status: { in: ['PENDING', 'PARTIAL'] } },
         data: { status: 'CANCELLED' },
       });
       if (visit.appointmentId) {

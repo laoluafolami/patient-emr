@@ -13,6 +13,7 @@ const ACTIVE_VISIT_STATUSES = [
   'IN_CONSULTATION',
   'IN_LAB',
   'AWAITING_REVIEW',
+  'AWAITING_PHARMACY',
 ] as const;
 
 export type AccessBasis = 'admin' | 'care_team' | 'emergency';

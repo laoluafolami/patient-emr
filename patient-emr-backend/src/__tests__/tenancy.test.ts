@@ -124,6 +124,7 @@ describe('Multi-tenancy isolation', () => {
 
   afterAll(async () => {
     try {
+      await prisma.appointment.deleteMany({ where: { organisationId: orgBId } });
       await prisma.session.deleteMany({ where: { user: { email: { contains: runId } } } });
       await prisma.activityLog.deleteMany({ where: { organisationId: orgBId } });
       await prisma.patientProfile.deleteMany({ where: { user: { email: { contains: runId } } } });

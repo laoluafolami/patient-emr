@@ -177,6 +177,7 @@ const ENCOUNTER_STATUS: Record<string, string> = {
   IN_CONSULTATION: 'in-progress',
   IN_LAB: 'in-progress',
   AWAITING_REVIEW: 'in-progress',
+  AWAITING_PHARMACY: 'in-progress',
   COMPLETED: 'finished',
   CANCELLED: 'cancelled',
 };

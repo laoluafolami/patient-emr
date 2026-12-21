@@ -12,6 +12,7 @@ const TABS: Array<{ id: string; label: string; statuses: VisitStatus[] }> = [
   { id: 'to-see', label: 'To see', statuses: ['ASSIGNED'] },
   { id: 'in-consult', label: 'In consultation', statuses: ['IN_CONSULTATION'] },
   { id: 'results', label: 'Lab / results', statuses: ['IN_LAB', 'AWAITING_REVIEW'] },
+  { id: 'pharmacy', label: 'At pharmacy', statuses: ['AWAITING_PHARMACY'] },
   { id: 'done', label: 'Completed', statuses: ['COMPLETED'] },
 ];
 

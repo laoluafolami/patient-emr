@@ -46,6 +46,7 @@ export const STATUS_TONE: Record<string, string> = {
   IN_CONSULTATION: 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-800/60',
   IN_LAB: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 dark:bg-fuchsia-950/40 dark:text-fuchsia-300 dark:border-fuchsia-800/60',
   AWAITING_REVIEW: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/40 dark:text-orange-300 dark:border-orange-800/60',
+  AWAITING_PHARMACY: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800/60',
   COMPLETED: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60',
   CANCELLED: 'bg-neutral-100 text-neutral-500 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700',
   ORDERED: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60',
@@ -54,6 +55,8 @@ export const STATUS_TONE: Record<string, string> = {
   REVIEWED: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60',
   PENDING: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60',
   COMPLETE: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60',
+  PARTIAL: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60',
+  DISPENSED: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60',
 };
 
 export const StatusPill: React.FC<{ status: string; label: string; pulse?: boolean }> = ({ status, label, pulse }) => (
@@ -76,7 +79,8 @@ export const JOURNEY: Array<{ key: string; label: string; icon: string; states: 
   { key: 'doctor', label: 'Doctor assigned', icon: '👨‍⚕️', states: ['TRIAGED', 'ASSIGNED'], gradient: 'from-indigo-400 to-violet-400' },
   { key: 'consult', label: 'Consultation', icon: '💬', states: ['IN_CONSULTATION'], gradient: 'from-violet-400 to-purple-400' },
   { key: 'lab', label: 'Laboratory', icon: '🧪', states: ['IN_LAB'], gradient: 'from-fuchsia-400 to-rose-400' },
-  { key: 'review', label: 'Review & done', icon: '✅', states: ['AWAITING_REVIEW', 'COMPLETED'], gradient: 'from-amber-400 to-orange-400' },
+  { key: 'review', label: 'Review', icon: '🩻', states: ['AWAITING_REVIEW'], gradient: 'from-amber-400 to-orange-400' },
+  { key: 'pharmacy', label: 'Pharmacy', icon: '💊', states: ['AWAITING_PHARMACY'], gradient: 'from-teal-400 to-emerald-400' },
 ];
 
 export const journeyIndex = (status: VisitStatus): number => {
@@ -84,7 +88,9 @@ export const journeyIndex = (status: VisitStatus): number => {
   if (status === 'TRIAGED' || status === 'ASSIGNED') return 2;
   if (status === 'IN_CONSULTATION') return 3;
   if (status === 'IN_LAB') return 4;
-  if (status === 'AWAITING_REVIEW' || status === 'COMPLETED') return 5;
+  if (status === 'AWAITING_REVIEW') return 5;
+  if (status === 'AWAITING_PHARMACY') return 6;
+  if (status === 'COMPLETED') return 6;
   return -1;
 };
 
@@ -118,7 +124,7 @@ export const JourneyRail: React.FC<{ status: VisitStatus; compact?: boolean }> =
         animate={{ width: `${pct * 0.84}%` }}
         transition={{ duration: reduce ? 0 : 0.9, ease: [0.22, 1, 0.36, 1] }}
       />
-      <div className="relative grid grid-cols-6 gap-1">
+      <div className="relative grid gap-1" style={{ gridTemplateColumns: `repeat(${JOURNEY.length}, minmax(0, 1fr))` }}>
         {JOURNEY.map((step, i) => {
           const done = i < current;
           const active = i === current;

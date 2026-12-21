@@ -5,6 +5,7 @@ import { authenticate, authorize } from '../middleware/auth';
 import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { currentOrganisationId } from '../lib/tenant';
+import { loadSettings } from '../utils/settings';
 
 /**
  * Billing for Nigerian clinics. Every amount is an integer number of kobo
@@ -15,13 +16,38 @@ import { currentOrganisationId } from '../lib/tenant';
 const router = Router();
 router.use(authenticate);
 
-const BILLING_READ = authorize(UserRole.ADMIN, UserRole.FRONT_DESK, UserRole.DOCTOR);
-const BILLING_WRITE = authorize(UserRole.ADMIN, UserRole.FRONT_DESK);
+const ACCOUNTS_LEVEL = authorize(UserRole.ADMIN, UserRole.ACCOUNTS);
+const BILLING_WRITE = authorize(UserRole.ADMIN, UserRole.ACCOUNTS, UserRole.FRONT_DESK);
 // Patients may read their own invoices and start a card payment for them; ownership is
 // enforced inside each handler below.
-const BILLING_READ_SELF = authorize(UserRole.ADMIN, UserRole.FRONT_DESK, UserRole.DOCTOR, UserRole.PATIENT);
-const BILLING_PAY_LINK = authorize(UserRole.ADMIN, UserRole.FRONT_DESK, UserRole.PATIENT);
-const ADMIN_ONLY = authorize(UserRole.ADMIN);
+const BILLING_PAY_LINK = authorize(UserRole.ADMIN, UserRole.ACCOUNTS, UserRole.FRONT_DESK, UserRole.PATIENT);
+
+/**
+ * Billing is owned by the Accounts department. Front desk can still raise invoices and collect
+ * payments; doctors are locked out unless an admin enables "Doctors can view billing" in Settings.
+ */
+const canReadBilling = async (role: UserRole): Promise<boolean> => {
+  if (role === UserRole.ADMIN || role === UserRole.ACCOUNTS || role === UserRole.FRONT_DESK) return true;
+  if (role === UserRole.DOCTOR) {
+    try {
+      return (await loadSettings()).allowDoctorBillingView;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+};
+
+const BILLING_READ = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+  if (req.user && (await canReadBilling(req.user.role))) return next();
+  next(new ApiError(403, 'You do not have permission to access this resource.'));
+};
+
+// Same as BILLING_READ, plus patients (scoped to their own invoices inside each handler).
+const BILLING_READ_SELF = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+  if (req.user && (req.user.role === UserRole.PATIENT || (await canReadBilling(req.user.role)))) return next();
+  next(new ApiError(403, 'You do not have permission to access this resource.'));
+};
 
 const ITEM_CATEGORIES = new Set(['CONSULTATION', 'LAB', 'MEDICATION', 'PROCEDURE', 'OTHER']);
 const PAYMENT_METHODS = new Set(['CASH', 'TRANSFER', 'CARD', 'PAYSTACK', 'HMO']);
@@ -82,6 +108,7 @@ function shapeInvoice(invoice: InvoiceWithRelations) {
     claimApprovedAmountKobo: invoice.claimApprovedAmountKobo,
     claimNote: invoice.claimNote,
     visitId: invoice.visitId,
+    pharmacyVisitId: invoice.pharmacyVisitId ?? null,
     patient: {
       id: invoice.patient.id,
       name: `${invoice.patient.firstName} ${invoice.patient.lastName}`.trim(),
@@ -465,7 +492,7 @@ router.post('/invoices/:id/payments', BILLING_WRITE, async (req: Request, res: R
 
 // ---------------------------------------------------------------- void
 
-router.post('/invoices/:id/void', ADMIN_ONLY, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/invoices/:id/void', ACCOUNTS_LEVEL, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
     if (reason.length < 3 || reason.length > 200) {
@@ -495,7 +522,7 @@ router.post('/invoices/:id/void', ADMIN_ONLY, async (req: Request, res: Response
 
 // ---------------------------------------------------------------- HMO claims
 
-router.get('/claims', BILLING_READ, async (req: Request, res: Response, next: NextFunction) => {
+router.get('/claims', ACCOUNTS_LEVEL, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { limit, offset } = parsePagination(req.query);
     const status = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : '';
@@ -516,7 +543,7 @@ router.get('/claims', BILLING_READ, async (req: Request, res: Response, next: Ne
   }
 });
 
-router.post('/invoices/:id/claim', BILLING_WRITE, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/invoices/:id/claim', ACCOUNTS_LEVEL, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const action = typeof req.body?.action === 'string' ? req.body.action.toLowerCase() : '';
     const invoice = await prisma.$transaction(async (tx) => {
@@ -581,7 +608,7 @@ router.post('/invoices/:id/claim', BILLING_WRITE, async (req: Request, res: Resp
 });
 
 /** HMO pays the approved portion of a claim; any shortfall stays the patient's balance. */
-router.post('/invoices/:id/claim/settle', ADMIN_ONLY, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/invoices/:id/claim/settle', ACCOUNTS_LEVEL, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const invoiceBefore = await prisma.invoice.findUnique({ where: { id: req.params.id } });
     if (!invoiceBefore) throw new ApiError(404, 'Invoice not found.');

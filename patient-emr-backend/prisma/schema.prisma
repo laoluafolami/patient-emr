@@ -17,6 +17,8 @@ enum UserRole {
   ADMIN
   FRONT_DESK
   LAB_TECHNICIAN
+  ACCOUNTS // accounts/finance officer: owns billing, payments and HMO claims
+  PHARMACIST // dispensary: verifies prescriptions, dispenses medication, manages stock
 }
 
 enum UserStatus {
@@ -47,6 +49,7 @@ enum VisitStatus {
   IN_CONSULTATION // doctor is seeing the patient
   IN_LAB // sent to lab, awaiting samples / results
   AWAITING_REVIEW // lab results ready, doctor to review with patient
+  AWAITING_PHARMACY // consultation done and prescriptions sent to the dispensary, awaiting payment/dispensing
   COMPLETED
   CANCELLED
 }
@@ -381,14 +384,114 @@ model Prescription {
   endDate          DateTime?
   instructions     String?
   isActive         Boolean   @default(true)
+  // Pharmacy dispensing: optional formulary link, quantity to dispense, and the visit it belongs to.
+  drugId           String?
+  quantity         Int       @default(1)
+  visitId          String?
+  sentToPharmacyAt DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
-  doctorProfile  DoctorProfile  @relation(fields: [doctorProfileId], references: [id])
+  patientProfile PatientProfile        @relation(fields: [patientProfileId], references: [id])
+  doctorProfile  DoctorProfile         @relation(fields: [doctorProfileId], references: [id])
+  drug           Drug?                 @relation(fields: [drugId], references: [id])
+  visit          Visit?                @relation(fields: [visitId], references: [id])
+  dispense       PrescriptionDispense?
+  organisationId String                @default("org_default")
+
+  @@index([visitId])
+  @@map("prescriptions")
+}
+
+enum DispenseStatus {
+  PENDING // sent to pharmacy, not yet handed out
+  PARTIAL // some quantity handed out (e.g. limited stock)
+  DISPENSED
+  CANCELLED
+}
+
+/// Formulary / drug catalogue. One row per sellable item (name + form + strength).
+model Drug {
+  id            String   @id @default(cuid())
+  name          String
+  genericName   String?
+  form          String   @default("TABLET") // TABLET | CAPSULE | SYRUP | INJECTION | CREAM | OTHER
+  strength      String?
+  unitPriceKobo Int      @default(0)
+  reorderLevel  Int      @default(10) // low-stock alert when total stock falls to or below this
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  batches       StockBatch[]
+  prescriptions Prescription[]
+  organisationId String  @default("org_default")
+
+  @@index([name])
+  @@map("drugs")
+}
+
+/// Stock batches tracked by expiry so the pharmacy dispenses first-expiry-first-out.
+model StockBatch {
+  id               String    @id @default(cuid())
+  drugId           String
+  batchNumber      String
+  quantityReceived Int
+  quantityOnHand   Int
+  expiryDate       DateTime
+  receivedById     String?
+  receivedAt       DateTime  @default(now())
+
+  drug           Drug   @relation(fields: [drugId], references: [id], onDelete: Cascade)
+  organisationId String @default("org_default")
+
+  @@index([drugId, expiryDate])
+  @@map("stock_batches")
+}
+
+/// One per prescription sent to the dispensary; carries the payment gate and what was handed out.
+model PrescriptionDispense {
+  id                String         @id @default(cuid())
+  prescriptionId    String         @unique
+  visitId           String?
+  patientProfileId  String
+  invoiceId         String? // pharmacy invoice that must be paid (or HMO-approved) before dispensing
+  quantity          Int
+  quantityDispensed Int            @default(0)
+  status            DispenseStatus @default(PENDING)
+  dispensedById     String?
+  dispensedAt       DateTime?
+  notes             String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  prescription   Prescription   @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  items          DispenseItem[]
+  invoice        Invoice?       @relation(fields: [invoiceId], references: [id])
   organisationId String         @default("org_default")
 
-  @@map("prescriptions")
+  @@index([status])
+  @@index([visitId])
+  @@map("prescription_dispenses")
+}
+
+model DispenseItem {
+  id            String   @id @default(cuid())
+  dispenseId    String
+  drugId        String
+  drugName      String
+  batchId       String?
+  batchNumber   String?
+  expiryDate    DateTime?
+  quantity      Int
+  unitPriceKobo Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  dispense       PrescriptionDispense @relation(fields: [dispenseId], references: [id], onDelete: Cascade)
+  organisationId String               @default("org_default")
+
+  @@index([dispenseId])
+  @@map("dispense_items")
 }
 
 model Consultation {
@@ -552,6 +655,7 @@ model Visit {
   consultation   Consultation?
   vitalSigns     VitalSign[]
   labOrders      LabOrder[]
+  prescriptions  Prescription[]
   invoices       Invoice[]
   organisationId String        @default("org_default")
 
@@ -710,6 +814,8 @@ model Invoice {
   claimSubmittedAt        DateTime?
   claimApprovedAmountKobo Int           @default(0)
   claimNote               String?
+  // Set on invoices raised by the pharmacy when prescriptions are sent for dispensing.
+  pharmacyVisitId         String?
   createdAt               DateTime      @default(now())
   updatedAt               DateTime      @updatedAt
 
@@ -718,11 +824,13 @@ model Invoice {
   issuedBy       User          @relation("IssuedInvoices", fields: [issuedById], references: [id])
   items          InvoiceItem[]
   payments       Payment[]
+  dispenses      PrescriptionDispense[]
   organisationId String        @default("org_default")
 
   @@index([patientId])
   @@index([status])
   @@index([claimStatus])
+  @@index([pharmacyVisitId])
   @@map("invoices")
 }
 

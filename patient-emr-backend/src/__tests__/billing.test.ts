@@ -22,6 +22,10 @@ describe('Billing (invoices, payments, HMO claims)', () => {
   let patientToken = '';
   let patientId = '';
   let patientChartId = '';
+  const accountsEmail = `accounts.billing.${Date.now()}@emr.test`;
+  const accountsPassword = 'Accounts#Pass123';
+  let accountsId = '';
+  let accountsToken = '';
 
   const createInvoice = async (token: string, body: Record<string, any>) => {
     const res = await api().post('/api/billing/invoices').set(auth(token)).send(body);
@@ -44,6 +48,12 @@ describe('Billing (invoices, payments, HMO claims)', () => {
     doctor = await login('dr.smith@emr.health', 'Doctor@EMR2024!');
     patientToken = await login('patient.doe@example.com', 'Patient@EMR2024!');
 
+    const accounts = await prisma.user.create({
+      data: { email: accountsEmail, password: await bcrypt.hash(accountsPassword, 10), firstName: 'Ada', lastName: 'Accounts', role: 'ACCOUNTS' },
+    });
+    accountsId = accounts.id;
+    accountsToken = await login(accountsEmail, accountsPassword);
+
     const patient = await prisma.user.findFirstOrThrow({
       where: { email: 'patient.doe@example.com' },
       select: { id: true, patientProfile: { select: { patientId: true } } },
@@ -53,9 +63,23 @@ describe('Billing (invoices, payments, HMO claims)', () => {
   });
 
   afterAll(async () => {
+    await prisma.systemSetting.deleteMany({ where: { key: 'allowDoctorBillingView' } });
     if (createdInvoiceIds.length > 0) {
       await prisma.payment.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
       await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
+    }
+    // Sweep any invoices left behind by an interrupted run so the test user can be removed.
+    const testAccounts = await prisma.user.findMany({ where: { email: { startsWith: 'accounts.billing.' } }, select: { id: true } });
+    const ids = testAccounts.map((u) => u.id);
+    if (ids.length > 0) {
+      const stale = await prisma.invoice.findMany({ where: { issuedById: { in: ids } }, select: { id: true } });
+      const staleIds = stale.map((i) => i.id);
+      if (staleIds.length > 0) {
+        await prisma.payment.deleteMany({ where: { invoiceId: { in: staleIds } } });
+        await prisma.invoice.deleteMany({ where: { id: { in: staleIds } } });
+      }
+      await prisma.session.deleteMany({ where: { userId: { in: ids } } });
+      await prisma.user.deleteMany({ where: { id: { in: ids } } });
     }
   });
 
@@ -84,16 +108,71 @@ describe('Billing (invoices, payments, HMO claims)', () => {
     expect((await createInvoice(frontDesk, 'not-an-object' as any)).status).toBe(400);
   });
 
-  it('enforces roles: patients and doctors cannot issue invoices; doctors can read them', async () => {
+  it('enforces roles: patients and doctors cannot issue invoices; doctors are blanked out of billing by default', async () => {
     expect((await createInvoice(patientToken, baseInvoice())).status).toBe(403);
     expect((await createInvoice(doctor, baseInvoice())).status).toBe(403);
     const created = await createInvoice(frontDesk, baseInvoice());
-    const read = await api().get(`/api/billing/invoices/${created.body.data.invoice.id}`).set(auth(doctor));
-    expect(read.status).toBe(200);
-    expect(read.body.data.invoice.id).toBe(created.body.data.invoice.id);
+    const invoiceId = created.body.data.invoice.id;
+    const read = await api().get(`/api/billing/invoices/${invoiceId}`).set(auth(doctor));
+    expect(read.status).toBe(403);
+    expect((await api().get('/api/billing/invoices').set(auth(doctor))).status).toBe(403);
+    expect((await api().get('/api/billing/summary').set(auth(doctor))).status).toBe(403);
+    expect((await api().get('/api/billing/claims').set(auth(doctor))).status).toBe(403);
     expect((await api().get('/api/billing/summary').set(auth(patientToken))).status).toBe(403);
     expect((await api().get('/api/billing/claims').set(auth(patientToken))).status).toBe(403);
-    expect((await api().post(`/api/billing/invoices/${created.body.data.invoice.id}/payments`).set(auth(patientToken)).send({ amountKobo: 1, method: 'CASH' })).status).toBe(403);
+    expect((await api().post(`/api/billing/invoices/${invoiceId}/payments`).set(auth(patientToken)).send({ amountKobo: 1, method: 'CASH' })).status).toBe(403);
+
+    // The admin setting turns doctor visibility on, and off again.
+    expect((await api().put('/api/settings').set(auth(admin)).send({ allowDoctorBillingView: true })).status).toBe(200);
+    try {
+      const allowed = await api().get(`/api/billing/invoices/${invoiceId}`).set(auth(doctor));
+      expect(allowed.status).toBe(200);
+      expect(allowed.body.data.invoice.id).toBe(invoiceId);
+      expect((await api().get('/api/billing/summary').set(auth(doctor))).status).toBe(200);
+      // Even with the setting on, doctors still cannot change billing.
+      expect((await createInvoice(doctor, baseInvoice())).status).toBe(403);
+      expect((await api().post(`/api/billing/invoices/${invoiceId}/void`).set(auth(doctor)).send({ reason: 'no' })).status).toBe(403);
+    } finally {
+      expect((await api().put('/api/settings').set(auth(admin)).send({ allowDoctorBillingView: false })).status).toBe(200);
+    }
+    expect((await api().get(`/api/billing/invoices/${invoiceId}`).set(auth(doctor))).status).toBe(403);
+  });
+
+  it('gives the Accounts department billing, claim and settlement control without touching admin-only duties', async () => {
+    const created = await createInvoice(accountsToken, baseInvoice());
+    expect(created.status).toBe(201);
+    const invoiceId = created.body.data.invoice.id;
+
+    expect((await api().get('/api/billing/summary').set(auth(accountsToken))).status).toBe(200);
+    expect((await api().get('/api/billing/invoices').set(auth(accountsToken))).status).toBe(200);
+    expect((await api().get('/api/billing/claims').set(auth(accountsToken))).status).toBe(200);
+
+    // Void is now an Accounts responsibility, not an admin-only action.
+    expect((await api().post(`/api/billing/invoices/${invoiceId}/void`).set(auth(accountsToken)).send({ reason: 'Entered in error' })).status).toBe(200);
+
+    // Accounts can also take payments on the invoices the front desk raises.
+    const second = await createInvoice(frontDesk, baseInvoice());
+    expect(second.status).toBe(201);
+    const paid = await api().post(`/api/billing/invoices/${second.body.data.invoice.id}/payments`).set(auth(accountsToken)).send({ amountKobo: 100_000, method: 'CASH' });
+    expect(paid.status).toBe(201);
+
+    // Front desk can still bill and collect, but cannot void or manage HMO claims.
+    const fdInvoice = await createInvoice(frontDesk, baseInvoice({ isHmo: true, hmoProvider: 'AXA Mansard Health', hmoMemberId: 'AXA-1' }));
+    expect(fdInvoice.status).toBe(201);
+    const hmoId = fdInvoice.body.data.invoice.id;
+    expect((await api().post(`/api/billing/invoices/${hmoId}/void`).set(auth(frontDesk)).send({ reason: 'nope' })).status).toBe(403);
+    expect((await api().get('/api/billing/claims').set(auth(frontDesk))).status).toBe(403);
+    expect((await api().post(`/api/billing/invoices/${hmoId}/claim`).set(auth(frontDesk)).send({ action: 'submit' })).status).toBe(403);
+
+    // Accounts drives the HMO claim through submit -> approve -> settle.
+    expect((await api().post(`/api/billing/invoices/${hmoId}/claim`).set(auth(accountsToken)).send({ action: 'submit' })).status).toBe(200);
+    expect((await api().post(`/api/billing/invoices/${hmoId}/claim`).set(auth(accountsToken)).send({ action: 'approve', approvedAmountKobo: 1_000_000 })).status).toBe(200);
+    const settled = await api().post(`/api/billing/invoices/${hmoId}/claim/settle`).set(auth(accountsToken)).send({});
+    expect(settled.status).toBe(200);
+    expect(settled.body.data.invoice.status).toBe('PAID');
+
+    // Accounts staff are not administrators: user administration stays admin-only.
+    expect((await api().get('/api/users').set(auth(accountsToken))).status).toBe(403);
   });
 
   it('lets a patient see and pay only their own invoices', async () => {
@@ -224,21 +303,21 @@ describe('Billing (invoices, payments, HMO claims)', () => {
     expect(created.body.data.invoice.claimStatus).toBe('PENDING');
 
     // Cannot approve before submitting.
-    expect((await api().post(`/api/billing/invoices/${id}/claim`).set(auth(frontDesk)).send({ action: 'approve', approvedAmountKobo: 1_000_000 })).status).toBe(409);
+    expect((await api().post(`/api/billing/invoices/${id}/claim`).set(auth(accountsToken)).send({ action: 'approve', approvedAmountKobo: 1_000_000 })).status).toBe(409);
 
-    const submitted = await api().post(`/api/billing/invoices/${id}/claim`).set(auth(frontDesk)).send({ action: 'submit' });
+    const submitted = await api().post(`/api/billing/invoices/${id}/claim`).set(auth(accountsToken)).send({ action: 'submit' });
     expect(submitted.status).toBe(200);
     expect(submitted.body.data.invoice.claimStatus).toBe('SUBMITTED');
     expect(submitted.body.data.invoice.claimNumber).toMatch(/^CLM-INV-/);
 
-    const approveOverTotal = await api().post(`/api/billing/invoices/${id}/claim`).set(auth(frontDesk)).send({ action: 'approve', approvedAmountKobo: 9_000_000 });
+    const approveOverTotal = await api().post(`/api/billing/invoices/${id}/claim`).set(auth(accountsToken)).send({ action: 'approve', approvedAmountKobo: 9_000_000 });
     expect(approveOverTotal.status).toBe(400);
 
-    const approved = await api().post(`/api/billing/invoices/${id}/claim`).set(auth(frontDesk)).send({ action: 'approve', approvedAmountKobo: 1_200_000, claimNote: 'Approved per tariff' });
+    const approved = await api().post(`/api/billing/invoices/${id}/claim`).set(auth(accountsToken)).send({ action: 'approve', approvedAmountKobo: 1_200_000, claimNote: 'Approved per tariff' });
     expect(approved.status).toBe(200);
     expect(approved.body.data.invoice.claimStatus).toBe('APPROVED');
 
-    // Front desk cannot settle; admin can, exactly once.
+    // Front desk cannot even submit/approve or settle; Admin/Accounts settle, exactly once.
     expect((await api().post(`/api/billing/invoices/${id}/claim/settle`).set(auth(frontDesk))).status).toBe(403);
     const settled = await api().post(`/api/billing/invoices/${id}/claim/settle`).set(auth(admin));
     expect(settled.status).toBe(200);
@@ -261,7 +340,7 @@ describe('Billing (invoices, payments, HMO claims)', () => {
       isHmo: true,
       hmoProvider: 'Avon HMO',
     });
-    const claims = await api().get('/api/billing/claims?status=PENDING').set(auth(frontDesk));
+    const claims = await api().get('/api/billing/claims?status=PENDING').set(auth(accountsToken));
     expect(claims.status).toBe(200);
     expect(claims.body.data.claims.some((c: any) => c.id === hmo.body.data.invoice.id)).toBe(true);
     expect(claims.body.data.claims.every((c: any) => c.isHmo)).toBe(true);

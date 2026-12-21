@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useNotifications } from '../context/NotificationContext';
 import { AppNotification } from '../services/emrService';
 
-type BellRole = 'PATIENT' | 'DOCTOR' | 'NURSE' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN';
+type BellRole = 'PATIENT' | 'DOCTOR' | 'NURSE' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN' | 'ACCOUNTS' | 'PHARMACIST';
 
 const roleAccent: Record<BellRole, { badge: string; ring: string; text: string }> = {
   PATIENT: { badge: 'from-blue-500 to-cyan-400', ring: 'ring-blue-500/40', text: 'text-blue-600 dark:text-blue-400' },
@@ -13,6 +13,8 @@ const roleAccent: Record<BellRole, { badge: string; ring: string; text: string }
   ADMIN: { badge: 'from-orange-500 to-amber-400', ring: 'ring-orange-500/40', text: 'text-orange-600 dark:text-orange-400' },
   FRONT_DESK: { badge: 'from-sky-500 to-cyan-400', ring: 'ring-sky-500/40', text: 'text-sky-600 dark:text-sky-400' },
   LAB_TECHNICIAN: { badge: 'from-fuchsia-500 to-rose-400', ring: 'ring-fuchsia-500/40', text: 'text-fuchsia-600 dark:text-fuchsia-400' },
+  ACCOUNTS: { badge: 'from-emerald-500 to-teal-400', ring: 'ring-emerald-500/40', text: 'text-emerald-600 dark:text-emerald-400' },
+  PHARMACIST: { badge: 'from-teal-500 to-green-400', ring: 'ring-teal-500/40', text: 'text-teal-600 dark:text-teal-400' },
 };
 
 /** Icon + accent tile for each notification type. */

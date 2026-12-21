@@ -62,6 +62,8 @@ const roleColors: Record<string, string> = {
   ADMIN: 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300',
   FRONT_DESK: 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300',
   LAB_TECHNICIAN: 'bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-900/40 dark:text-fuchsia-300',
+  ACCOUNTS: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
+  PHARMACIST: 'bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300',
 };
 
 const roleLabel = (role?: Role | string | null) => (role ? role.replace(/_/g, ' ') : 'SYSTEM');

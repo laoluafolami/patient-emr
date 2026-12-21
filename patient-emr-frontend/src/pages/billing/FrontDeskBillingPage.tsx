@@ -17,8 +17,8 @@ import { InvoiceFlyout } from './InvoiceFlyout';
 import { NewInvoiceFlyout } from './NewInvoiceFlyout';
 
 interface Props {
-  /** Admin gets void + claim controls; front desk can only bill and record payments. */
-  variant?: 'frontdesk' | 'admin';
+  /** Admin and Accounts get void + claim controls; front desk can only bill and record payments. */
+  variant?: 'frontdesk' | 'admin' | 'accounts';
 }
 
 const STATUS_FILTERS: Array<{ value: InvoiceStatus | 'ALL'; label: string }> = [
@@ -38,7 +38,8 @@ const NairaIcon = (
 );
 
 export const FrontDeskBillingPage: React.FC<Props> = ({ variant = 'frontdesk' }) => {
-  const isAdmin = variant === 'admin';
+  const isAdmin = variant !== 'frontdesk';
+  const isAccounts = variant === 'accounts';
   const { toasts, error: toastError, removeToast } = useToast();
   const [summary, setSummary] = useState<BillingSummary | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -196,6 +197,45 @@ export const FrontDeskBillingPage: React.FC<Props> = ({ variant = 'frontdesk' })
 
   return (
     <div className="space-y-6">
+      {isAccounts && (
+        <motion.div
+          initial={{ opacity: 0, y: -14, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+          className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-500 to-cyan-500 p-6 text-white shadow-elevation-2"
+        >
+          <motion.div
+            aria-hidden
+            className="absolute -right-10 -top-16 w-56 h-56 rounded-full bg-white/15 blur-2xl"
+            animate={{ scale: [1, 1.25, 1], opacity: [0.5, 0.9, 0.5] }}
+            transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
+          />
+          <motion.div
+            aria-hidden
+            className="absolute right-28 -bottom-20 w-44 h-44 rounded-full bg-emerald-200/25 blur-2xl"
+            animate={{ scale: [1.2, 1, 1.2], opacity: [0.6, 1, 0.6] }}
+            transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
+          />
+          <div className="relative flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.22em] text-emerald-50/85 font-semibold">Accounts &amp; Finance</p>
+              <h2 className="text-xl sm:text-2xl font-bold font-headline mt-1">Clinic revenue at a glance</h2>
+              <p className="text-sm text-emerald-50/90 mt-1">Invoices, payments and HMO claim approvals in one place.</p>
+            </div>
+            <motion.div
+              aria-hidden
+              animate={{ y: [0, -4, 0] }}
+              transition={{ duration: 3.5, repeat: Infinity, ease: 'easeInOut' }}
+              className="w-14 h-14 rounded-2xl bg-white/15 backdrop-blur flex items-center justify-center ring-1 ring-white/25"
+            >
+              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" className="w-7 h-7">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+              </svg>
+            </motion.div>
+          </div>
+        </motion.div>
+      )}
+
       {/* Header */}
       <motion.div
         initial={{ opacity: 0, y: -10 }}
@@ -203,9 +243,13 @@ export const FrontDeskBillingPage: React.FC<Props> = ({ variant = 'frontdesk' })
         className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
       >
         <div>
-          <h1 className="text-2xl font-bold font-headline text-neutral-900 dark:text-white">Billing &amp; Payments</h1>
+          <h1 className="text-2xl font-bold font-headline text-neutral-900 dark:text-white">{isAccounts ? 'Accounts & Billing' : 'Billing & Payments'}</h1>
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-            {isAdmin ? 'Every invoice, payment and HMO claim at a glance.' : 'Create invoices, take payments and track balances.'}
+            {isAccounts
+              ? 'Own every invoice, payment and HMO claim across the clinic.'
+              : isAdmin
+                ? 'Every invoice, payment and HMO claim at a glance.'
+                : 'Create invoices, take payments and track balances.'}
           </p>
         </div>
         <div className="flex items-center gap-2">

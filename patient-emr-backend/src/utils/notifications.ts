@@ -11,7 +11,10 @@ export type NotificationType =
   | 'LAB_ORDER_CREATED'
   | 'LAB_RESULT_READY'
   | 'LAB_RESULT_REVIEWED'
-  | 'DOCTOR_LEAVE';
+  | 'DOCTOR_LEAVE'
+  | 'PHARMACY_PRESCRIPTION_SENT'
+  | 'PHARMACY_PAYMENT_REQUIRED'
+  | 'MEDICATION_DISPENSED';
 
 export interface NotificationRecord {
   id: string;
@@ -56,6 +59,10 @@ export const roleBasePath = (role: string): string => {
       return '/frontdesk';
     case 'LAB_TECHNICIAN':
       return '/lab';
+    case 'PHARMACIST':
+      return '/pharmacy';
+    case 'ACCOUNTS':
+      return '/accounts';
     case 'ADMIN':
       return '/admin';
     default:
@@ -426,4 +433,85 @@ export const notifyNewMessage = async (input: {
       refId: input.message.id,
     },
   ]);
+};
+
+export const notifyPharmacyPrescriptionSent = async (input: {
+  dispenseId: string;
+  patientName: string;
+  medicationName: string;
+  quantity: number;
+}): Promise<void> => {
+  try {
+    const pharmacists = await prisma.user.findMany({
+      where: { role: 'PHARMACIST', status: 'ACTIVE' },
+      select: { id: true },
+    });
+    if (pharmacists.length === 0) return;
+    await notify(
+      pharmacists.map((pharmacist) => ({
+        userId: pharmacist.id,
+        type: 'PHARMACY_PRESCRIPTION_SENT' as const,
+        title: 'New prescription to dispense',
+        body: `${input.medicationName} x ${input.quantity} for ${input.patientName}. Confirm payment (or HMO approval), then dispense.`,
+        link: '/pharmacy/queue',
+        refId: input.dispenseId,
+      }))
+    );
+  } catch (error) {
+    console.error('Failed to notify pharmacists:', error);
+  }
+};
+
+export const notifyPharmacyPaymentRequired = async (input: {
+  patientUserId: string;
+  invoiceId: string;
+  medicationName: string;
+  amountLabel: string;
+}): Promise<void> => {
+  try {
+    await createNotification({
+      userId: input.patientUserId,
+      type: 'PHARMACY_PAYMENT_REQUIRED',
+      title: 'Medication awaiting payment',
+      body: `${input.medicationName} is waiting at the pharmacy. Pay ${input.amountLabel} at Accounts or the front desk to collect it.`,
+      link: '/patient/invoices',
+      refId: input.invoiceId,
+      email: true,
+    });
+  } catch (error) {
+    console.error('Failed to notify patient of pharmacy payment:', error);
+  }
+};
+
+export const notifyMedicationDispensed = async (input: {
+  patientUserId: string;
+  patientName: string;
+  doctorUserId?: string | null;
+  medicationName: string;
+  quantity: number;
+  visitComplete: boolean;
+}): Promise<void> => {
+  try {
+    const inputs: CreateNotificationInput[] = [
+      {
+        userId: input.patientUserId,
+        type: 'MEDICATION_DISPENSED',
+        title: 'Medication dispensed',
+        body: `${input.medicationName} x ${input.quantity} has been handed out by the pharmacy.`,
+        link: '/patient/prescriptions',
+      },
+    ];
+    if (input.doctorUserId) {
+      inputs.push({
+        userId: input.doctorUserId,
+        type: 'MEDICATION_DISPENSED',
+        title: 'Prescription dispensed',
+        body: `${input.patientName}: ${input.medicationName} x ${input.quantity} was dispensed by the pharmacy.`,
+        link: '/doctor/prescriptions',
+      });
+    }
+    await notify(inputs);
+  } catch (error) {
+    console.error('Failed to notify medication dispensed:', error);
+  }
 };

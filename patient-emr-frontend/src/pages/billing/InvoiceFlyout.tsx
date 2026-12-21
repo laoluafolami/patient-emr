@@ -95,6 +95,7 @@ export const InvoiceFlyout: React.FC<Props> = ({ invoiceId, onClose, onChanged, 
         key
       );
       const wasPaid = res.data.invoice.status === 'PAID';
+      const isPharmacyCharge = !!invoice.pharmacyVisitId;
       patch(res.data.invoice);
       setPaidNow(wasPaid);
       setReference('');
@@ -104,7 +105,9 @@ export const InvoiceFlyout: React.FC<Props> = ({ invoiceId, onClose, onChanged, 
         res.data.duplicate
           ? 'This payment was already recorded — no duplicate was created.'
           : wasPaid
-            ? 'Payment recorded. Invoice fully paid.'
+            ? isPharmacyCharge
+              ? 'Payment recorded. Medication is paid — send the patient to the pharmacy to collect it.'
+              : 'Payment recorded. Invoice fully paid.'
             : 'Payment recorded.'
       );
     } catch (err) {
@@ -204,6 +207,54 @@ export const InvoiceFlyout: React.FC<Props> = ({ invoiceId, onClose, onChanged, 
                   </div>
                 ) : invoice ? (
                   <>
+                    {invoice.pharmacyVisitId && (() => {
+                      const approved = invoice.claimStatus === 'APPROVED' || invoice.claimStatus === 'SETTLED';
+                      const rejected = invoice.claimStatus === 'REJECTED';
+                      let tone = 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/30 dark:text-amber-200 dark:border-amber-800/50';
+                      let icon = '💊';
+                      let title = 'Medication charge — pay before dispensing';
+                      let body = 'The pharmacy cannot hand over these drugs until this invoice is paid. Record the payment here, then send the patient to the pharmacy to collect.';
+                      if (invoice.status === 'PAID') {
+                        tone = 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-200 dark:border-emerald-800/50';
+                        icon = '✅';
+                        title = 'Paid — ready for collection at the pharmacy';
+                        body = 'This medication charge is settled. The patient can collect their drugs from the pharmacy.';
+                      } else if (invoice.isHmo && approved) {
+                        tone = 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/30 dark:text-sky-200 dark:border-sky-800/50';
+                        icon = '🏥';
+                        title = 'HMO approved — no pocket payment';
+                        body = `${invoice.hmoProvider || invoice.patient.hmoProvider || 'The HMO'} has approved this claim. The patient collects the drugs at the pharmacy without paying anything.`;
+                      } else if (invoice.isHmo && rejected) {
+                        tone = 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/30 dark:text-rose-200 dark:border-rose-800/50';
+                        icon = '⛔';
+                        title = 'HMO claim rejected — dispensing is on hold';
+                        body = 'The HMO declined this claim. Either resubmit the claim and get it approved, or the patient pays the medication charge in full before the pharmacy can dispense.';
+                      } else if (invoice.isHmo) {
+                        tone = 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/30 dark:text-sky-200 dark:border-sky-800/50';
+                        icon = '🏥';
+                        title = 'HMO-covered medication — no pocket payment';
+                        body = 'Do not collect cash from this patient. Submit the claim and wait for HMO approval; once approved, the pharmacy releases the drugs.';
+                      } else if (invoice.status === 'VOID') {
+                        tone = 'bg-neutral-100 text-neutral-600 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700';
+                        icon = '🚫';
+                        title = 'Invoice voided';
+                        body = 'This medication charge was voided — the pharmacy cannot dispense against it.';
+                      }
+                      return (
+                        <motion.div
+                          initial={{ opacity: 0, y: -8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className={`rounded-2xl border px-4 py-3.5 flex items-start gap-3 ${tone}`}
+                        >
+                          <span className="text-lg flex-shrink-0">{icon}</span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold">{title}</p>
+                            <p className="text-xs opacity-90 mt-0.5">{body}</p>
+                          </div>
+                        </motion.div>
+                      );
+                    })()}
+
                     {/* Paper */}
                     <motion.div
                       initial={{ opacity: 0, y: 14 }}

@@ -6,7 +6,7 @@ import { nextPatientId } from '../utils/patientId';
 
 const api = () => request(app);
 const login = (email: string, password: string) => api().post('/api/auth/login').send({ email, password });
-const ENFORCED_KEYS = ['appointmentDuration', 'maxPerDay', 'advanceBookingDays', 'sessionTimeout', 'maxLoginAttempts'];
+const ENFORCED_KEYS = ['appointmentDuration', 'maxPerDay', 'advanceBookingDays', 'sessionTimeout', 'maxLoginAttempts', 'allowDoctorBillingView'];
 
 describe('Admin settings are enforced by the backend', () => {
   const stamp = Date.now();
@@ -67,6 +67,12 @@ describe('Admin settings are enforced by the backend', () => {
     expect((await putSettings({ maxLoginAttempts: 999 })).status).toBe(400);
     expect((await putSettings({ appointmentDuration: 1 })).status).toBe(400);
     expect((await putSettings({ require2FA: true })).status).toBe(400);
+    expect((await putSettings({ allowDoctorBillingView: 'yes' })).status).toBe(400);
+    expect((await putSettings({ allowDoctorBillingView: 1 })).status).toBe(400);
+    const toggled = await putSettings({ allowDoctorBillingView: true });
+    expect(toggled.status).toBe(200);
+    expect(toggled.body.data.settings.allowDoctorBillingView).toBe(true);
+    expect((await putSettings({ allowDoctorBillingView: false })).status).toBe(200);
   });
 
   test('session timeout setting controls the new session expiry', async () => {

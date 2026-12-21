@@ -25,6 +25,8 @@ import { NursePortal } from './pages/nurse/NursePortal';
 import { FrontDeskPortal } from './pages/frontdesk/FrontDeskPortal';
 import { LabPortal } from './pages/lab/LabPortal';
 import { AdminPortal } from './pages/admin/AdminPortal';
+import { AccountsPortal } from './pages/accounts/AccountsPortal';
+import { PharmacyPortal } from './pages/pharmacy/PharmacyPortal';
 
 function App() {
   return (
@@ -99,6 +101,26 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['LAB_TECHNICIAN']}>
                   <LabPortal />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Accounts & Finance department */}
+            <Route
+              path="/accounts/*"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN', 'ACCOUNTS']}>
+                  <AccountsPortal />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Pharmacy department */}
+            <Route
+              path="/pharmacy/*"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN', 'PHARMACIST']}>
+                  <PharmacyPortal />
                 </ProtectedRoute>
               }
             />

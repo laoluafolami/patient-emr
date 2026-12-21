@@ -1,7 +1,7 @@
 import apiClient from './apiClient';
 
 // ── Shared types ────────────────────────────────────────────────────────────
-export type Role = 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN';
+export type Role = 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN' | 'ACCOUNTS' | 'PHARMACIST';
 
 export interface UserBrief {
   id: string;
@@ -150,10 +150,25 @@ export interface LabResult {
   doctorProfile?: { user?: UserBrief; specialization?: string } | null;
 }
 
+export interface PrescriptionDispenseState {
+  id: string;
+  status: 'PENDING' | 'PARTIAL' | 'DISPENSED' | 'CANCELLED';
+  quantity: number;
+  quantityDispensed: number;
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  invoiceStatus: string | null;
+  paymentCleared: boolean;
+  paymentReason: string | null;
+}
+
 export interface Prescription {
   id: string;
   patientProfileId: string;
   doctorProfileId?: string | null;
+  visitId?: string | null;
+  drugId?: string | null;
+  quantity?: number;
   medicationName: string;
   dosage: string;
   frequency: string;
@@ -162,6 +177,9 @@ export interface Prescription {
   instructions?: string | null;
   isActive: boolean;
   createdAt?: string;
+  sentToPharmacyAt?: string | null;
+  drug?: { id: string; name: string; form: string; strength?: string | null; unitPriceKobo: number } | null;
+  dispense?: PrescriptionDispenseState | null;
   patientProfile?: { patientId?: string; user?: UserBrief } | null;
   doctorProfile?: { user?: UserBrief; specialization?: string } | null;
 }
@@ -310,6 +328,7 @@ export interface SystemSettingValues {
   advanceBookingDays: number;
   sessionTimeout: number;
   maxLoginAttempts: number;
+  allowDoctorBillingView: boolean;
 }
 
 export interface SystemServiceStatus {
@@ -477,19 +496,37 @@ export const labService = {
     (await apiClient.patch(`/labs/${id}`, payload)).data,
 };
 
+export interface PrescribePayload {
+  patientId: string;
+  /** When set, the prescription is linked to a formulary drug; name/dosage default from the drug. */
+  drugId?: string;
+  quantity?: number;
+  visitId?: string;
+  medicationName?: string;
+  dosage?: string;
+  frequency: string;
+  instructions?: string;
+  startDate?: string;
+  endDate?: string;
+  isActive?: boolean;
+}
+
 export const prescriptionService = {
   list: async (params?: Record<string, string | number>) =>
     (await apiClient.get<{ success: boolean; data: { prescriptions: Prescription[] } }>('/prescriptions', { params })).data.data.prescriptions,
-  create: async (payload: {
-    patientId: string;
-    medicationName: string;
-    dosage: string;
-    frequency: string;
-    instructions?: string;
-    startDate?: string;
-    endDate?: string;
-    isActive?: boolean;
-  }) => (await apiClient.post('/prescriptions', payload)).data,
+  /** All active drugs in stock (with stock on hand) for the prescriber's picker. */
+  formulary: async () =>
+    (await apiClient.get<{ success: boolean; data: { drugs: FormularyDrug[] } }>('/prescriptions/formulary')).data.data.drugs,
+  create: async (payload: PrescribePayload) =>
+    (await apiClient.post<{ success: boolean; message?: string; data: { prescription: Prescription } }>('/prescriptions', payload)).data,
+  /** Raise the medication charge and send the prescription to the pharmacy queue. */
+  sendToPharmacy: async (id: string, unitPriceKobo?: number) =>
+    (
+      await apiClient.post<{ success: boolean; message?: string; data: { dispense: PrescriptionDispenseState } }>(
+        `/prescriptions/${id}/send-to-pharmacy`,
+        unitPriceKobo === undefined ? {} : { unitPriceKobo }
+      )
+    ).data,
   update: async (id: string, payload: Partial<{ dosage: string; frequency: string; instructions: string; endDate: string | null; isActive: boolean }>) =>
     (await apiClient.patch(`/prescriptions/${id}`, payload)).data,
 };
@@ -698,6 +735,7 @@ export type VisitStatus =
   | 'IN_CONSULTATION'
   | 'IN_LAB'
   | 'AWAITING_REVIEW'
+  | 'AWAITING_PHARMACY'
   | 'COMPLETED'
   | 'CANCELLED';
 
@@ -829,6 +867,7 @@ export const visitStatusLabel: Record<VisitStatus, string> = {
   IN_CONSULTATION: 'With doctor',
   IN_LAB: 'In laboratory',
   AWAITING_REVIEW: 'Results ready for review',
+  AWAITING_PHARMACY: 'At pharmacy',
   COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',
 };
@@ -934,6 +973,8 @@ export interface Invoice {
   claimApprovedAmountKobo: number | null;
   claimNote: string | null;
   visitId: string | null;
+  /** Set when this invoice carries pharmacy medication charges; such invoices must be paid (or HMO-approved) before dispensing. */
+  pharmacyVisitId?: string | null;
   patient: {
     id: string;
     name: string;
@@ -1025,6 +1066,176 @@ export const koboFromNaira = (input: string | number): number | null => {
   const cleaned = String(input).replace(/[₦,\s]/g, '');
   if (!cleaned || !/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
   return Math.round(Number(cleaned) * 100);
+};
+
+// ── Pharmacy ────────────────────────────────────────────────────────────────
+export type DrugForm = 'TABLET' | 'CAPSULE' | 'SYRUP' | 'INJECTION' | 'CREAM' | 'OTHER';
+export type DispenseStatus = 'PENDING' | 'PARTIAL' | 'DISPENSED' | 'CANCELLED';
+
+export const DRUG_FORM_LABEL: Record<DrugForm, string> = {
+  TABLET: 'Tablet',
+  CAPSULE: 'Capsule',
+  SYRUP: 'Syrup',
+  INJECTION: 'Injection',
+  CREAM: 'Cream',
+  OTHER: 'Other',
+};
+
+export const DISPENSE_STATUS_LABEL: Record<DispenseStatus, string> = {
+  PENDING: 'Awaiting dispensing',
+  PARTIAL: 'Partly dispensed',
+  DISPENSED: 'Dispensed',
+  CANCELLED: 'Cancelled',
+};
+
+export interface StockBatch {
+  id: string;
+  drugId: string;
+  batchNumber: string;
+  expiryDate: string;
+  quantityReceived: number;
+  quantityOnHand: number;
+  receivedAt?: string;
+  createdAt?: string;
+  expired?: boolean;
+  expiringSoon?: boolean;
+}
+
+export interface Drug {
+  id: string;
+  name: string;
+  genericName?: string | null;
+  strength?: string | null;
+  form: DrugForm;
+  unitPriceKobo: number;
+  reorderLevel: number;
+  isActive: boolean;
+  createdAt?: string;
+  batches?: StockBatch[];
+  totalStock?: number;
+  expiredUnits?: number;
+  expiringSoonUnits?: number;
+  inventoryValueKobo?: number;
+  lowStock?: boolean;
+}
+
+/** A drug as offered to prescribers: active items with in-date stock on hand. */
+export interface FormularyDrug {
+  id: string;
+  name: string;
+  genericName?: string | null;
+  strength?: string | null;
+  form: DrugForm;
+  unitPriceKobo: number;
+  stockOnHand: number;
+}
+
+export interface DispenseItem {
+  id: string;
+  drugName: string;
+  batchId: string | null;
+  batchNumber: string | null;
+  expiryDate: string | null;
+  quantity: number;
+  unitPriceKobo: number;
+  createdAt?: string;
+}
+
+export interface PharmacyDispense {
+  id: string;
+  status: DispenseStatus;
+  quantity: number;
+  quantityDispensed: number;
+  remaining: number;
+  visitId: string | null;
+  createdAt: string;
+  dispensedAt: string | null;
+  notes: string | null;
+  patient: { id: string; name: string; patientId: string | null; hmoProvider: string | null; hmoMember: boolean } | null;
+  doctor: string | null;
+  medication: { name: string; dosage: string; frequency: string; instructions: string | null; formularyItem: boolean };
+  stockOnHand: number | null;
+  payment: {
+    invoiceId: string | null;
+    invoiceNumber: string | null;
+    invoiceStatus: InvoiceStatus | null;
+    isHmo: boolean;
+    claimStatus: ClaimStatus | null;
+    cleared: boolean;
+    reason: string | null;
+  };
+  items: DispenseItem[];
+}
+
+export interface PharmacyAlerts {
+  lowStock: Array<{ id: string; name: string; totalStock: number; reorderLevel: number }>;
+  expiringSoon: Array<{ id: string; name: string; units: number; earliestExpiry: string | null }>;
+  expired: Array<{ id: string; name: string; units: number }>;
+}
+
+export interface PharmacyReport {
+  generatedAt: string;
+  stock: PharmacyAlerts & { formularyCount: number; totalUnits: number; inventoryValueKobo: number };
+  activity: {
+    pendingDispenses: number;
+    unitsDispensedToday: number;
+    unitsDispensed30Days: number;
+    topDispensed: Array<{ drugName: string; quantity: number }>;
+  };
+  finance: { revenueTodayKobo: number; revenue30DaysKobo: number };
+  recentDispenses: Array<{
+    id: string;
+    status: DispenseStatus;
+    quantity: number;
+    quantityDispensed: number;
+    dispensedAt: string | null;
+    medicationName: string;
+    dosage: string;
+    patientName: string;
+    patientId: string | null;
+  }>;
+}
+
+export interface DrugPayload {
+  name?: string;
+  genericName?: string | null;
+  strength?: string | null;
+  form?: DrugForm;
+  unitPriceKobo?: number;
+  reorderLevel?: number;
+  isActive?: boolean;
+}
+
+export const pharmacyService = {
+  /** Prescriptions waiting to be dispensed (pending or partly dispensed). */
+  queue: async () =>
+    (await apiClient.get<{ success: boolean; data: { dispenses: PharmacyDispense[] } }>('/pharmacy/queue')).data.data.dispenses,
+  /** Dispensing history, optionally filtered by status (e.g. 'DISPENSED'). */
+  dispenses: async (params?: { status?: string; limit?: number }) =>
+    (await apiClient.get<{ success: boolean; data: { dispenses: PharmacyDispense[] } }>('/pharmacy/dispenses', { params })).data.data.dispenses,
+  getDispense: async (id: string) =>
+    (await apiClient.get<{ success: boolean; data: { dispense: PharmacyDispense } }>(`/pharmacy/dispenses/${id}`)).data.data.dispense,
+  dispenseNow: async (id: string, payload?: { quantity?: number; notes?: string }) =>
+    (
+      await apiClient.post<{ success: boolean; message?: string; data: { dispense: PharmacyDispense; visitCompleted: boolean } }>(
+        `/pharmacy/dispenses/${id}/dispense`,
+        payload ?? {}
+      )
+    ).data,
+  inventory: async (search?: string) =>
+    (
+      await apiClient.get<{ success: boolean; data: { drugs: Drug[]; alerts: PharmacyAlerts } }>('/pharmacy/inventory', {
+        params: search ? { search } : undefined,
+      })
+    ).data.data,
+  addDrug: async (payload: DrugPayload & { name: string }) =>
+    (await apiClient.post<{ success: boolean; message?: string; data: { drug: Drug } }>('/pharmacy/drugs', payload)).data,
+  updateDrug: async (id: string, payload: DrugPayload) =>
+    (await apiClient.patch<{ success: boolean; message?: string; data: { drug: Drug } }>(`/pharmacy/drugs/${id}`, payload)).data,
+  receiveStock: async (id: string, payload: { batchNumber: string; quantity: number; expiryDate: string }) =>
+    (await apiClient.post<{ success: boolean; message?: string; data: { drug: Drug } }>(`/pharmacy/drugs/${id}/stock`, payload)).data,
+  reports: async () =>
+    (await apiClient.get<{ success: boolean; data: PharmacyReport }>('/pharmacy/reports')).data.data,
 };
 
 // ── Formatting helpers ──────────────────────────────────────────────────────

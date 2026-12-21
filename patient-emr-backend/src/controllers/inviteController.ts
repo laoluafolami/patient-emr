@@ -12,7 +12,7 @@ import { logActivity } from '../middleware/activityLogger';
 const INVITE_TTL_HOURS = 72;
 
 // Patients are registered at the front desk (they get a chart number); invitations are for staff only.
-const INVITABLE_ROLES = ['DOCTOR', 'NURSE', 'FRONT_DESK', 'LAB_TECHNICIAN', 'ADMIN'] as const;
+const INVITABLE_ROLES = ['DOCTOR', 'NURSE', 'FRONT_DESK', 'LAB_TECHNICIAN', 'PHARMACIST', 'ACCOUNTS', 'ADMIN'] as const;
 type InvitableRole = (typeof INVITABLE_ROLES)[number];
 
 const ROLE_LABELS: Record<InvitableRole, string> = {
@@ -20,6 +20,8 @@ const ROLE_LABELS: Record<InvitableRole, string> = {
   NURSE: 'Nurse',
   FRONT_DESK: 'Front Desk',
   LAB_TECHNICIAN: 'Lab Technician',
+  PHARMACIST: 'Pharmacist',
+  ACCOUNTS: 'Accounts Officer',
   ADMIN: 'Administrator',
 };
 

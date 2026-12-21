@@ -11,6 +11,8 @@ const roleGradients: Record<string, string> = {
   ADMIN: 'from-orange-500 to-amber-400',
   FRONT_DESK: 'from-sky-500 to-blue-400',
   LAB_TECHNICIAN: 'from-fuchsia-500 to-pink-400',
+  ACCOUNTS: 'from-emerald-500 to-teal-400',
+  PHARMACIST: 'from-teal-500 to-green-400',
 };
 
 const groupSecret = (secret: string) => secret.replace(/(.{4})/g, '$1 ').trim();

@@ -5,7 +5,7 @@ import { SystemMonitorData, SystemSettingValues, apiMessage, organisationService
 import { useToast, ToastContainer } from '../../components/Toast';
 import { AnimatePresence, ErrorPanel, motion, PageLoader, PageTransition, Reveal } from '../../components/motion';
 
-type NumericKey = keyof SystemSettingValues;
+type NumericKey = Exclude<keyof SystemSettingValues, 'allowDoctorBillingView'>;
 
 const FIELDS: Record<NumericKey, { label: string; hint: string; unit: string; min: number; max: number }> = {
   appointmentDuration: { label: 'Appointment Duration', hint: 'Default length of a booking and slot spacing', unit: 'min', min: 5, max: 240 },
@@ -82,6 +82,36 @@ const NumberRow: React.FC<{
   );
 };
 
+const ToggleRow: React.FC<{
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: string;
+  hint: string;
+}> = ({ checked, onChange, label, hint }) => (
+  <div className="flex items-center justify-between gap-4">
+    <div className="flex-1 min-w-0">
+      <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{label}</p>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{hint}</p>
+    </div>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`relative w-12 h-6 rounded-full flex-shrink-0 transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+        checked ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
+      }`}
+    >
+      <motion.span
+        animate={{ x: checked ? 24 : 0 }}
+        transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+        className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-elevation-1"
+      />
+    </button>
+  </div>
+);
+
 const formatGeneratedAt = (iso?: string): string => {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -148,6 +178,9 @@ export const SettingsPage: React.FC = () => {
 
   const setField = (key: NumericKey, value: number) =>
     setSettings((prev) => (prev ? { ...prev, [key]: value } : prev));
+
+  const setDoctorBilling = (value: boolean) =>
+    setSettings((prev) => (prev ? { ...prev, allowDoctorBillingView: value } : prev));
 
   const handleSave = async () => {
     if (!settings || !isDirty || hasInvalid || saveState === 'saving') return;
@@ -287,6 +320,22 @@ export const SettingsPage: React.FC = () => {
           <SectionCard title="Security" description="Applied to logins and active sessions" icon="🛡️" gradient="from-rose-500 to-orange-400">
             <NumberRow field="sessionTimeout" value={settings.sessionTimeout} onChange={setField} />
             <NumberRow field="maxLoginAttempts" value={settings.maxLoginAttempts} onChange={setField} last />
+          </SectionCard>
+        </Reveal>
+
+        <Reveal delay={0.18} className="lg:col-span-2">
+          <SectionCard
+            title="Billing Visibility"
+            description="Controls whether doctors can open invoices, payments and HMO claims"
+            icon="💳"
+            gradient="from-emerald-500 to-teal-400"
+          >
+            <ToggleRow
+              checked={settings.allowDoctorBillingView}
+              onChange={setDoctorBilling}
+              label="Allow doctors to view billing"
+              hint="Off by default. Billing belongs to the Accounts department; turn this on only if doctors need to see invoices, payments and claims."
+            />
           </SectionCard>
         </Reveal>
       </div>
