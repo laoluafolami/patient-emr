@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
@@ -44,26 +44,35 @@ export const PricingSection: React.FC = () => {
   const [currency, setCurrency] = useState<Currency>('NGN');
   const [supportEmail, setSupportEmail] = useState<string>('');
   const [reloadKey, setReloadKey] = useState(0);
+  const retryCount = useRef(0);
 
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setLoading(true);
     setError(null);
     publicService
       .getPlans()
       .then((res) => {
         if (!alive) return;
+        retryCount.current = 0;
         setData(res);
         setCurrency(res.defaultCurrency);
       })
       .catch((err) => {
-        if (alive) setError(apiErrorMessage(err, 'Could not load the pricing plans right now.'));
+        if (!alive) return;
+        setError(apiErrorMessage(err, 'Could not load the pricing plans right now.'));
+        // The API may still be waking up; retry silently a few times before giving up.
+        if (retryCount.current < 3) {
+          retryCount.current += 1;
+          timer = setTimeout(() => { if (alive) setReloadKey((k) => k + 1); }, 3000 * retryCount.current);
+        }
       })
       .finally(() => {
         if (alive) setLoading(false);
       });
     publicService.getPlatform().then((p) => { if (alive) setSupportEmail(p.supportEmail); }).catch(() => undefined);
-    return () => { alive = false; };
+    return () => { alive = false; if (timer) clearTimeout(timer); };
   }, [reloadKey]);
 
   const plans = data?.plans ?? [];
@@ -144,7 +153,7 @@ export const PricingSection: React.FC = () => {
         {error && !data && (
           <div className="max-w-md mx-auto rounded-2xl bg-white dark:bg-neutral-900 border border-error-200 dark:border-error-800 p-8 text-center">
             <p className="text-sm text-neutral-600 dark:text-neutral-300 mb-4">{error}</p>
-            <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="px-5 py-2.5 rounded-xl font-semibold text-sm text-white bg-primary-600 hover:bg-primary-700 transition-colors">
+            <button type="button" onClick={() => { retryCount.current = 0; setReloadKey((k) => k + 1); }} className="px-5 py-2.5 rounded-xl font-semibold text-sm text-white bg-primary-600 hover:bg-primary-700 transition-colors">
               Try again
             </button>
           </div>
