@@ -23,7 +23,8 @@ export const logActivity = async (
   resource?: string,
   resourceId?: string,
   details?: Record<string, any>,
-  req?: Request
+  req?: Request,
+  organisationId?: string
 ): Promise<void> => {
   try {
     await prisma.activityLog.create({
@@ -35,6 +36,9 @@ export const logActivity = async (
         details: details ? JSON.stringify(details) : null,
         ipAddress: req ? getClientIp(req) : null,
         userAgent: req?.headers['user-agent'] || null,
+        // Only given when logging into a specific clinic from the unscoped platform console,
+        // where the tenant proxy cannot infer the organisation from the request context.
+        ...(organisationId ? { organisationId } : {}),
       },
     });
   } catch (error) {

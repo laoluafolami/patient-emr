@@ -138,6 +138,8 @@ export const platformService = {
   reactivate: (id: string) => unwrap<any>(apiClient.post(`/platform/clinics/${id}/reactivate`)),
   setRetention: (id: string, days: number) => unwrap<any>(apiClient.patch(`/platform/clinics/${id}/retention`, { days })),
   changePlan: (id: string, planCode: string, cycle: Cycle, currency: Currency = 'NGN') => unwrap<any>(apiClient.post(`/platform/clinics/${id}/change-plan`, { planCode, cycle, currency })),
+  resetAdminMfa: (clinicId: string, userId: string, password: string) =>
+    unwrap<{ message: string; emailSent: boolean; emailPreviewUrl: string | null }>(apiClient.post(`/platform/clinics/${clinicId}/admins/${userId}/reset-mfa`, { password })),
   plans: () => unwrap<any[]>(apiClient.get('/platform/plans')),
   updatePlan: (id: string, payload: Record<string, unknown>) => unwrap<any>(apiClient.patch(`/platform/plans/${id}`, payload)),
   billingSummary: () => unwrap<any>(apiClient.get('/platform/billing/summary')),
