@@ -74,13 +74,13 @@ router.get('/branding', async (req: Request, res: Response, next: NextFunction) 
   }
 });
 
-// --- sign-up rate limit: 5 new clinics per IP per hour (in-memory, per process) ---
+// --- sign-up rate limit: new clinics per IP per hour (in-memory, per process) ---
 const signupAttempts = new Map<string, number[]>();
 const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
-// SIGNUP_MAX_PER_HOUR is only set by the test suite; production uses 5.
+// SIGNUP_MAX_PER_HOUR overrides the default; 20/hour still stops abuse but leaves room for retries on shared IPs.
 const signupMax = (): number => {
   const configured = parseInt(process.env.SIGNUP_MAX_PER_HOUR ?? '', 10);
-  return Number.isInteger(configured) && configured > 0 ? configured : 5;
+  return Number.isInteger(configured) && configured > 0 ? configured : 20;
 };
 const allowSignup = (ip: string): boolean => {
   const now = Date.now();

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../../context/AuthContext';
@@ -85,6 +85,12 @@ const SignupPage: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const errorRef = useRef<HTMLDivElement>(null);
+
+  // Keep the error banner in view even when the user is scrolled to the launch button.
+  useEffect(() => {
+    if (serverError) errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [serverError]);
 
   useEffect(() => {
     let alive = true;
@@ -191,9 +197,11 @@ const SignupPage: React.FC = () => {
       window.location.assign('/admin/setup?welcome=1');
     } catch (err) {
       const message = apiErrorMessage(err, 'Could not create your clinic. Please try again.');
+      // Stay on the review step so the error is visible next to the launch button,
+      // and flag the field to fix so it shows up when they jump back to edit it.
       setServerError(message);
-      if (/email/i.test(message)) goTo(2);
-      else if (/address|clinic/i.test(message)) goTo(1);
+      if (/email/i.test(message)) setErrors({ email: 'That email already belongs to an account. Use a different email, or sign in with the existing account.' });
+      else if (/address|slug/i.test(message)) setErrors({ slug: message });
       setSubmitting(false);
     }
   };
@@ -353,6 +361,8 @@ const SignupPage: React.FC = () => {
 
             {serverError && (
               <motion.div
+                ref={errorRef}
+                role="alert"
                 initial={{ opacity: 0, y: -8 }}
                 animate={{ opacity: 1, y: 0 }}
                 className="mb-5 p-4 rounded-xl bg-error-50 dark:bg-error-900/30 border border-error-200 dark:border-error-800 text-sm text-error-700 dark:text-error-300 flex items-start gap-3"
@@ -673,6 +683,7 @@ const SignupPage: React.FC = () => {
                         <p className="text-xs font-semibold uppercase tracking-wide text-neutral-400 mb-3">Clinic</p>
                         <p className="font-bold text-lg text-neutral-900 dark:text-white">{clinicName.trim() || '—'}</p>
                         <p className="text-sm text-primary-600 dark:text-primary-400 mt-0.5 break-all">{slugPreview}.medicore.health</p>
+                        {errors.slug && <p className="text-xs text-error-600 dark:text-error-400 mt-1">{errors.slug}</p>}
                         {phone.trim() && <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{phone.trim()}</p>}
                         <button type="button" onClick={() => goTo(1)} className="mt-3 text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline">Edit clinic</button>
                       </div>
@@ -680,6 +691,7 @@ const SignupPage: React.FC = () => {
                         <p className="text-xs font-semibold uppercase tracking-wide text-neutral-400 mb-3">Administrator</p>
                         <p className="font-bold text-neutral-900 dark:text-white">{adminFirstName.trim()} {adminLastName.trim()}</p>
                         <p className="text-sm text-neutral-500 dark:text-neutral-400 break-all">{email.trim().toLowerCase()}</p>
+                        {errors.email && <p className="text-xs text-error-600 dark:text-error-400 mt-1">{errors.email}</p>}
                         <button type="button" onClick={() => goTo(2)} className="mt-3 text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline">Edit account</button>
                       </div>
                     </div>
