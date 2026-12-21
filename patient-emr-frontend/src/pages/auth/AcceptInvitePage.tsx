@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { inviteService, InviteTokenInfo, apiMessage } from '../../services/emrService';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 
 const requirements: { label: string; test: (pw: string) => boolean }[] = [
   { label: 'At least 8 characters', test: (pw) => pw.length >= 8 },
@@ -28,8 +29,20 @@ type Stage = 'verifying' | 'invalid' | 'exists' | 'form';
 
 const AcceptInvitePage: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
+  const { isAuthenticated, logout } = useAuth();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') || '';
+
+  // /login sends anyone who is already signed in to their dashboard, so an invitee
+  // opening this page in a browser with someone else's session would never see the
+  // sign-in form. End that session first so "Sign In" lands on the form.
+  const goToSignIn = async () => {
+    if (isAuthenticated) {
+      await logout();
+    }
+    navigate('/login');
+  };
 
   const [stage, setStage] = useState<Stage>('verifying');
   const [invite, setInvite] = useState<InviteTokenInfo | null>(null);
@@ -144,9 +157,9 @@ const AcceptInvitePage: React.FC = () => {
                   </div>
                   <h2 className="text-xl font-bold text-neutral-900 dark:text-white font-headline mb-3">Invitation unavailable</h2>
                   <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-6">{invalidMessage}</p>
-                  <Link to="/login" className="inline-block py-3 px-6 rounded-xl font-semibold text-white bg-gradient-to-r from-primary-500 to-secondary-500 hover:scale-[1.02] transition-all">
+                  <button type="button" onClick={goToSignIn} className="inline-block py-3 px-6 rounded-xl font-semibold text-white bg-gradient-to-r from-primary-500 to-secondary-500 hover:scale-[1.02] transition-all">
                     Back to Sign In
-                  </Link>
+                  </button>
                 </motion.div>
               )}
 
@@ -165,9 +178,9 @@ const AcceptInvitePage: React.FC = () => {
                   <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-6">
                     Sign in with that account instead, or ask your clinic administrator to send a new invitation to a different email address.
                   </p>
-                  <Link to="/login" className="inline-block w-full py-3 px-6 rounded-xl font-semibold text-white bg-gradient-to-r from-primary-500 to-secondary-500 shadow-elevation-2 hover:shadow-elevation-3 hover:scale-[1.02] active:scale-[0.98] transition-all">
+                  <button type="button" onClick={goToSignIn} className="inline-block w-full py-3 px-6 rounded-xl font-semibold text-white bg-gradient-to-r from-primary-500 to-secondary-500 shadow-elevation-2 hover:shadow-elevation-3 hover:scale-[1.02] active:scale-[0.98] transition-all">
                     Sign In Instead →
-                  </Link>
+                  </button>
                 </motion.div>
               )}
 
@@ -300,17 +313,17 @@ const AcceptInvitePage: React.FC = () => {
                   <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-6">
                     Your <span className="font-semibold text-primary-600 dark:text-primary-400">{invite.roleLabel}</span> account for <span className="font-mono">{invite.email}</span> is active. Sign in with the password you just chose.
                   </p>
-                  <Link to="/login" className="inline-block w-full py-3 px-6 rounded-xl font-semibold text-white bg-gradient-to-r from-primary-500 to-secondary-500 hover:scale-[1.02] transition-all">
+                  <button type="button" onClick={goToSignIn} className="inline-block w-full py-3 px-6 rounded-xl font-semibold text-white bg-gradient-to-r from-primary-500 to-secondary-500 hover:scale-[1.02] transition-all">
                     Go to Sign In →
-                  </Link>
+                  </button>
                 </motion.div>
               )}
             </AnimatePresence>
           </div>
           <div className="px-8 py-4 bg-neutral-50/80 dark:bg-neutral-800/50 border-t border-neutral-100 dark:border-neutral-700/50 text-center">
-            <Link to="/login" className="text-sm text-neutral-500 dark:text-neutral-400 hover:text-primary-600 dark:hover:text-primary-400 transition-colors">
+            <button type="button" onClick={goToSignIn} className="text-sm text-neutral-500 dark:text-neutral-400 hover:text-primary-600 dark:hover:text-primary-400 transition-colors">
               Back to Sign In
-            </Link>
+            </button>
           </div>
         </div>
       </motion.div>
