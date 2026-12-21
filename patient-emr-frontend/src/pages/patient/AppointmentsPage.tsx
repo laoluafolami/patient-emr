@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import { ErrorPanel, PageLoader, motion, staggerContainer } from '../../components/motion';
 import { BookingModal, BookingMode } from '../../components/scheduling/BookingModal';
-import { ReasonDialog } from '../../components/scheduling/ReasonDialog';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 import { WaitlistPanel } from '../../components/scheduling/WaitlistPanel';
 import { useApi } from '../../hooks/useApi';
 import {
@@ -43,8 +43,6 @@ export const AppointmentsPage: React.FC = () => {
   const [bookingEntry, setBookingEntry] = useState<WaitlistEntry | null>(null);
 
   const [cancelTarget, setCancelTarget] = useState<Appointment | null>(null);
-  const [cancelBusy, setCancelBusy] = useState(false);
-  const [cancelError, setCancelError] = useState<string | null>(null);
 
   const [showJoinForm, setShowJoinForm] = useState(false);
   const [joinDoctorId, setJoinDoctorId] = useState('');
@@ -53,6 +51,7 @@ export const AppointmentsPage: React.FC = () => {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [waitlistBusyId, setWaitlistBusyId] = useState<string | null>(null);
+  const [leaveTarget, setLeaveTarget] = useState<WaitlistEntry | null>(null);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -90,30 +89,20 @@ export const AppointmentsPage: React.FC = () => {
 
   const confirmCancel = async (reason: string) => {
     if (!cancelTarget) return;
-    setCancelBusy(true);
-    setCancelError(null);
-    try {
-      const res = await appointmentService.cancel(cancelTarget.id, reason || undefined);
-      const offered = res?.data?.offered?.length || 0;
-      setNotice(offered > 0 ? `Appointment cancelled. The freed slot was offered to ${offered} waiting patient${offered === 1 ? '' : 's'}.` : 'Appointment cancelled.');
-      setCancelTarget(null);
-      refreshAll();
-    } catch (err) {
-      setCancelError(apiMessage(err, 'Could not cancel the appointment.'));
-    } finally {
-      setCancelBusy(false);
-    }
+    const res = await appointmentService.cancel(cancelTarget.id, reason || undefined);
+    const offered = res?.data?.offered?.length || 0;
+    setNotice(offered > 0 ? `Appointment cancelled. The freed slot was offered to ${offered} waiting patient${offered === 1 ? '' : 's'}.` : 'Appointment cancelled.');
+    setCancelTarget(null);
+    refreshAll();
   };
 
   const handleLeaveWaitlist = async (entry: WaitlistEntry) => {
     setWaitlistBusyId(entry.id);
-    setActionError(null);
     try {
       await schedulingService.leaveWaitlist(entry.id);
+      setLeaveTarget(null);
       setNotice('You have been removed from the waitlist.');
       reloadWaitlist();
-    } catch (err) {
-      setActionError(apiMessage(err, 'Could not leave the waitlist.'));
     } finally {
       setWaitlistBusyId(null);
     }
@@ -278,7 +267,7 @@ export const AppointmentsPage: React.FC = () => {
                           Reschedule
                         </motion.button>
                         <button
-                          onClick={() => { setCancelError(null); setCancelTarget(apt); }}
+                          onClick={() => setCancelTarget(apt)}
                           className="px-3 py-1.5 rounded-xl text-xs font-semibold text-error-600 dark:text-error-400 bg-error-50 dark:bg-error-950/20 hover:bg-error-100 dark:hover:bg-error-950/40 transition-colors"
                         >
                           Cancel
@@ -377,7 +366,7 @@ export const AppointmentsPage: React.FC = () => {
           loading={waitlistLoading && !waitlistData}
           busyId={waitlistBusyId}
           onBook={(entry) => openBooking('waitlist', null, entry)}
-          onLeave={handleLeaveWaitlist}
+          onLeave={(entry) => setLeaveTarget(entry)}
         />
       </motion.section>
 
@@ -391,16 +380,41 @@ export const AppointmentsPage: React.FC = () => {
         onDone={refreshAll}
       />
 
-      <ReasonDialog
+      <ConfirmActionModal
+        open={leaveTarget !== null}
+        tone="warning"
+        title="Leave the waiting list?"
+        subject={leaveTarget ? `${leaveTarget.doctor ? `Dr. ${fullName(leaveTarget.doctor)}` : 'Any doctor'}${leaveTarget.preferredDate ? ` · ${formatDateTime(leaveTarget.preferredDate).date}` : ''}` : undefined}
+        description="Your waitlist request is removed and you will no longer be offered a freed slot for it."
+        consequences={[
+          'You are taken off the waiting list for this request.',
+          'Any slot offer already sent to you is withdrawn.',
+          'If you still want an appointment, you have to join the waitlist again.',
+        ]}
+        confirmLabel="Leave waitlist"
+        busyLabel="Leaving…"
+        cancelLabel="Stay on waitlist"
+        errorFallback="Could not leave the waitlist."
+        onClose={() => setLeaveTarget(null)}
+        onConfirm={() => (leaveTarget ? handleLeaveWaitlist(leaveTarget) : Promise.resolve())}
+      />
+
+      <ConfirmActionModal
         open={cancelTarget !== null}
         title="Cancel this appointment?"
-        description={cancelTarget ? `Dr. ${fullName(cancelTarget.doctor, 'Doctor')} · ${formatDateTime(cancelTarget.scheduledAt).date} at ${formatDateTime(cancelTarget.scheduledAt).time}. The slot will be offered to patients on the waitlist.` : undefined}
-        placeholder="Reason for cancelling (optional) — e.g. feeling better, schedule clash"
+        subject={cancelTarget ? `Dr. ${fullName(cancelTarget.doctor, 'Doctor')} · ${formatDateTime(cancelTarget.scheduledAt).date} at ${formatDateTime(cancelTarget.scheduledAt).time}` : undefined}
+        description="The appointment is released and the slot is offered to patients on the waiting list."
+        consequences={[
+          'Your appointment with the doctor is cancelled and the slot is freed.',
+          'Patients on the waiting list are offered the slot automatically.',
+          'If you still need to be seen, you will have to book a new appointment.',
+        ]}
+        reason={{ label: 'Reason for cancelling', placeholder: 'e.g. feeling better, schedule clash', maxLength: 200 }}
         confirmLabel="Cancel appointment"
-        tone="danger"
-        busy={cancelBusy}
-        error={cancelError}
-        onClose={() => { if (!cancelBusy) { setCancelTarget(null); setCancelError(null); } }}
+        busyLabel="Cancelling…"
+        cancelLabel="Keep appointment"
+        errorFallback="Could not cancel the appointment."
+        onClose={() => setCancelTarget(null)}
         onConfirm={confirmCancel}
       />
     </div>

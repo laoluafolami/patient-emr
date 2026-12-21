@@ -6,6 +6,7 @@ import { AmbientOrbs, AnimatedNumber, ErrorPanel, Flyout, MotionCard, PageTransi
 import { useApi } from '../../hooks/useApi';
 import { useLiveData } from '../../hooks/useLiveData';
 import { BookingModal } from '../../components/scheduling/BookingModal';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 import { WaitlistPanel } from '../../components/scheduling/WaitlistPanel';
 import {
   AppointmentDoctor,
@@ -40,14 +41,13 @@ export const FrontDeskQueuePage: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [doctorId, setDoctorId] = useState('');
   const [assigning, setAssigning] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [cancelReason, setCancelReason] = useState('');
   const [showCancel, setShowCancel] = useState(false);
   const [handoff, setHandoff] = useState<{ visit: Visit; doctorName: string } | null>(null);
   const { data: waitlist, loading: waitlistLoading, reload: reloadWaitlist } = useApi<WaitlistEntry[]>(() => schedulingService.waitlist(), []);
   const [showWaitlist, setShowWaitlist] = useState(false);
   const [waitlistBooking, setWaitlistBooking] = useState<WaitlistEntry | null>(null);
   const [waitlistBusyId, setWaitlistBusyId] = useState<string | null>(null);
+  const [leaveTarget, setLeaveTarget] = useState<WaitlistEntry | null>(null);
 
   useEffect(() => {
     appointmentService.doctors().then(setDoctors).catch(() => setDoctors([]));
@@ -117,31 +117,22 @@ export const FrontDeskQueuePage: React.FC = () => {
     }
   };
 
-  const handleCancel = async () => {
+  const handleCancel = async (reason: string) => {
     if (!selected) return;
-    setCancelling(true);
-    try {
-      await visitService.cancel(selected.id, cancelReason.trim() || undefined);
-      success('Visit cancelled.');
-      setShowCancel(false);
-      setCancelReason('');
-      setSelectedId(null);
-      void refresh(true);
-    } catch (err) {
-      toastError(apiMessage(err, 'Could not cancel this visit.'));
-    } finally {
-      setCancelling(false);
-    }
+    await visitService.cancel(selected.id, reason || undefined);
+    success('Visit cancelled.');
+    setShowCancel(false);
+    setSelectedId(null);
+    void refresh(true);
   };
 
   const handleLeaveWaitlist = async (entry: WaitlistEntry) => {
     setWaitlistBusyId(entry.id);
     try {
       await schedulingService.leaveWaitlist(entry.id);
+      setLeaveTarget(null);
       success('Removed from the waitlist.');
       await reloadWaitlist();
-    } catch (err) {
-      toastError(apiMessage(err, 'Could not update the waitlist.'));
     } finally {
       setWaitlistBusyId(null);
     }
@@ -356,7 +347,7 @@ export const FrontDeskQueuePage: React.FC = () => {
                     showPatient
                     busyId={waitlistBusyId}
                     onBook={(entry) => setWaitlistBooking(entry)}
-                    onLeave={handleLeaveWaitlist}
+                    onLeave={(entry) => setLeaveTarget(entry)}
                   />
                 </div>
               </motion.div>
@@ -480,30 +471,52 @@ export const FrontDeskQueuePage: React.FC = () => {
 
               {!['COMPLETED', 'CANCELLED'].includes(selected.status) && (
                 <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800">
-                  {!showCancel ? (
-                    <button onClick={() => setShowCancel(true)} className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline">
-                      Cancel this visit…
-                    </button>
-                  ) : (
-                    <div className="space-y-2">
-                      <Field label="Reason for cancelling (optional)">
-                        <input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="e.g. Patient left without being seen" className={inputCls} />
-                      </Field>
-                      <div className="flex gap-2">
-                        <button onClick={handleCancel} disabled={cancelling} className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-500 hover:bg-rose-600 disabled:opacity-60">
-                          {cancelling ? 'Cancelling…' : 'Confirm cancellation'}
-                        </button>
-                        <button onClick={() => setShowCancel(false)} className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800">
-                          Keep visit
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  <button onClick={() => setShowCancel(true)} className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline">
+                    Cancel this visit…
+                  </button>
                 </div>
               )}
             </motion.div>
           )}
         </Flyout>
+
+        <ConfirmActionModal
+          open={showCancel && !!selected}
+          title="Cancel this visit?"
+          subject={selected ? `${selected.patient ? fullName(selected.patient) : 'Patient'}${selected.patient?.patientProfile?.patientId ? ` · ${selected.patient.patientProfile.patientId}` : ''} · ${visitStatusLabel[selected.status] || selected.status}` : undefined}
+          description="The visit is closed as cancelled and the patient is removed from the active queue."
+          consequences={[
+            'The patient leaves the active queue and any doctor assignment is released.',
+            'Any consultation or billing started from this visit is not automatically reversed.',
+            'The visit stays on record as cancelled — a fresh check-in is needed to see the patient again.',
+          ]}
+          reason={{ label: 'Reason for cancelling', placeholder: 'e.g. Patient left without being seen', maxLength: 200 }}
+          confirmLabel="Cancel visit"
+          busyLabel="Cancelling…"
+          cancelLabel="Keep visit"
+          errorFallback="Could not cancel this visit."
+          onClose={() => setShowCancel(false)}
+          onConfirm={handleCancel}
+        />
+
+        <ConfirmActionModal
+          open={leaveTarget !== null}
+          tone="warning"
+          title="Take this patient off the waitlist?"
+          subject={leaveTarget ? `${leaveTarget.patient ? fullName(leaveTarget.patient) : 'Patient'}${leaveTarget.doctor ? ` · Dr. ${fullName(leaveTarget.doctor)}` : ''}` : undefined}
+          description="The request is removed and the patient is no longer offered a freed slot for it."
+          consequences={[
+            'The patient is taken off the waiting list for this request.',
+            'Any slot offer already sent is withdrawn.',
+            'If they still want to be seen, they have to join the waitlist again.',
+          ]}
+          confirmLabel="Remove from waitlist"
+          busyLabel="Removing…"
+          cancelLabel="Keep on waitlist"
+          errorFallback="Could not update the waitlist."
+          onClose={() => setLeaveTarget(null)}
+          onConfirm={() => (leaveTarget ? handleLeaveWaitlist(leaveTarget) : Promise.resolve())}
+        />
 
         <BookingModal
           open={waitlistBooking !== null}

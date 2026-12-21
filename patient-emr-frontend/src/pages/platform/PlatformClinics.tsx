@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { platformService, formatMoney, formatDate, formatDateTime, apiErrorMessage, Currency } from '../../services/saasService';
 import { useAuth } from '../../context/AuthContext';
 import { buttonGhost, buttonPrimary, ErrorNote, Field, Flyout, GlassCard, inputCls, Pagination, Skeleton, StatusPill } from '../../components/platform/ui';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 
 const retentionOptions = [30, 60, 90];
 
@@ -134,10 +135,10 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [days, setDays] = useState('7');
-  const [reason, setReason] = useState('');
   const [planCode, setPlanCode] = useState('');
   const [cycle, setCycle] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
   const [mfaTarget, setMfaTarget] = useState<any | null>(null);
+  const [confirm, setConfirm] = useState<'suspend' | 'plan' | null>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
 
   // The fly-out scrolls; bring the confirmation back into view after an action taken further down.
@@ -149,7 +150,7 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
   }, [id]);
   useEffect(() => { setDetail(null); setNotice(null); setActionError(null); load(); }, [load]);
 
-  const run = async (key: string, fn: () => Promise<unknown>, success: string) => {
+  const run = async (key: string, fn: () => Promise<unknown>, success: string, rethrow = false) => {
     setBusy(key); setActionError(null); setNotice(null);
     try {
       await fn();
@@ -158,6 +159,7 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
       load();
     } catch (e) {
       setActionError(apiErrorMessage(e));
+      if (rethrow) throw e;
     } finally {
       setBusy(null);
     }
@@ -221,8 +223,7 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
 
           {clinic.status !== 'SUSPENDED' ? (
             <div className="flex flex-wrap items-end gap-2">
-              <div className="flex-1 min-w-[200px]"><Field label="Suspend reason"><input className={inputCls} placeholder="e.g. Non-payment after grace period" value={reason} onChange={(e) => setReason(e.target.value)} /></Field></div>
-              <button disabled={busy !== null} className="inline-flex items-center rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50" onClick={() => { if (window.confirm(`Suspend ${clinic.displayName || clinic.name}? Everyone at this clinic will be locked out until reactivated.`)) void run('suspend', () => platformService.suspend(id, reason || 'Suspended by platform administrator'), 'Clinic suspended.'); }}>{busy === 'suspend' ? 'Suspending…' : 'Suspend clinic'}</button>
+              <button type="button" disabled={busy !== null} className="inline-flex items-center rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50" onClick={() => setConfirm('suspend')}>{busy === 'suspend' ? 'Suspending…' : 'Suspend clinic'}</button>
             </div>
           ) : (
             <button disabled={busy !== null} className={buttonPrimary} onClick={() => run('reactivate', () => platformService.reactivate(id), 'Clinic reactivated.')}>{busy === 'reactivate' ? 'Reactivating…' : 'Reactivate clinic'}</button>
@@ -236,7 +237,7 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
             </Field>
             <Field label="Change plan"><select className={`${inputCls} w-36`} value={planCode} onChange={(e) => setPlanCode(e.target.value)}>{(detail.plan ? [detail.plan] : []).map((p: any) => <option key={p.code} value={p.code}>{p.name}</option>)}</select></Field>
             <Field label="Cycle"><select className={`${inputCls} w-32`} value={cycle} onChange={(e) => setCycle(e.target.value as 'MONTHLY' | 'YEARLY')}><option value="MONTHLY">Monthly</option><option value="YEARLY">Yearly</option></select></Field>
-            <button disabled={busy !== null} className={buttonGhost} onClick={() => { if (window.confirm(`Move ${clinic.displayName || clinic.name} to ${planCode} (${cycle.toLowerCase()})? This starts a new billing period now.`)) void run('plan', () => platformService.changePlan(id, planCode, cycle, (clinic.currency as Currency) || 'NGN'), 'Plan updated.'); }}>{busy === 'plan' ? 'Updating…' : 'Apply plan'}</button>
+            <button type="button" disabled={busy !== null} className={buttonGhost} onClick={() => setConfirm('plan')}>{busy === 'plan' ? 'Updating…' : 'Apply plan'}</button>
           </div>
         </section>
       ) : (
@@ -320,6 +321,51 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
           ))}
         </ul>
       </section>
+
+      <ConfirmActionModal
+        open={confirm === 'suspend'}
+        tone="warning"
+        title="Suspend this clinic?"
+        subject={`${clinic.displayName || clinic.name} · ${clinic.slug}.medicore.health`}
+        description="Everyone at this clinic is locked out until you reactivate it. No records are deleted."
+        consequences={[
+          'All clinic users are signed out and cannot sign back in.',
+          'Patient records, billing history and settings stay intact.',
+          'You can reactivate the clinic at any time from this panel.',
+        ]}
+        reason={{ label: 'Reason for suspending', placeholder: 'e.g. Non-payment after grace period', maxLength: 200 }}
+        confirmLabel="Suspend clinic"
+        busyLabel="Suspending…"
+        cancelLabel="Keep clinic active"
+        errorFallback="Could not suspend this clinic."
+        onClose={() => setConfirm(null)}
+        onConfirm={async (why) => {
+          await run('suspend', () => platformService.suspend(id, why || 'Suspended by platform administrator'), 'Clinic suspended.', true);
+          setConfirm(null);
+        }}
+      />
+
+      <ConfirmActionModal
+        open={confirm === 'plan'}
+        tone="warning"
+        title="Change this clinic's plan?"
+        subject={`${clinic.displayName || clinic.name} · ${detail.plan?.name ?? planCode} · ${cycle === 'YEARLY' ? 'Yearly' : 'Monthly'} billing`}
+        description="The subscription is replaced straight away with the selected plan and cycle."
+        consequences={[
+          'A new billing period starts today; the current period end is discarded.',
+          'The amount due is recalculated from the plan price for the chosen cycle.',
+          'Clinic staff keep working and are not signed out.',
+        ]}
+        confirmLabel="Apply plan"
+        busyLabel="Updating…"
+        cancelLabel="Keep current plan"
+        errorFallback="Could not change this clinic's plan."
+        onClose={() => setConfirm(null)}
+        onConfirm={async () => {
+          await run('plan', () => platformService.changePlan(id, planCode, cycle, (clinic.currency as Currency) || 'NGN'), 'Plan updated.', true);
+          setConfirm(null);
+        }}
+      />
 
       <ResetMfaDialog
         clinicId={id}

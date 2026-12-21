@@ -8,6 +8,7 @@ import {
   Visit,
   LabOrder,
 } from '../../services/emrService';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 import { StatusPill, inputCls, whenTime } from '../clinical/ui';
 import { Confetti } from '../clinical/ui';
 
@@ -41,6 +42,7 @@ export const LabOrderPanel: React.FC<Props> = ({ visit, onVisitChange, onBusyCha
   const [sampleType, setSampleType] = useState('');
   const [sending, setSending] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<LabOrder | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -132,18 +134,10 @@ export const LabOrderPanel: React.FC<Props> = ({ visit, onVisitChange, onBusyCha
     }
   };
 
-  const handleCancel = async (order: LabOrder) => {
-    if (!window.confirm('Cancel this lab order? Pending tests on it will not be run.')) return;
-    setError('');
-    setBusyOrderId(order.id);
-    try {
-      await labOrderService.cancel(order.id, 'Cancelled by ordering doctor');
-      await refreshVisit();
-    } catch (err) {
-      setError(apiMessage(err, 'Could not cancel the lab order.'));
-    } finally {
-      setBusyOrderId(null);
-    }
+  const handleCancel = async (order: LabOrder, reason: string) => {
+    await labOrderService.cancel(order.id, reason || 'Cancelled by ordering doctor');
+    setCancelTarget(null);
+    await refreshVisit();
   };
 
   const download = async (resultId: string, name?: string | null) => {
@@ -305,7 +299,7 @@ export const LabOrderPanel: React.FC<Props> = ({ visit, onVisitChange, onBusyCha
                     </div>
                     <div className="flex gap-2">
                       {o.status === 'ORDERED' && (
-                        <button onClick={() => void handleCancel(o)} disabled={busyOrderId === o.id} className="text-[11px] font-semibold text-neutral-500 hover:text-rose-600 disabled:opacity-50">Cancel order</button>
+                        <button onClick={() => setCancelTarget(o)} disabled={busyOrderId === o.id} className="text-[11px] font-semibold text-neutral-500 hover:text-rose-600 disabled:opacity-50">Cancel order</button>
                       )}
                       {o.status === 'RESULT_READY' && (
                         <motion.button
@@ -358,6 +352,25 @@ export const LabOrderPanel: React.FC<Props> = ({ visit, onVisitChange, onBusyCha
           </div>
         )}
       </div>
+
+      <ConfirmActionModal
+        open={cancelTarget !== null}
+        title="Cancel this lab order?"
+        subject={cancelTarget ? `${cancelTarget.tests.join(', ')}${cancelTarget.sampleType ? ` · ${cancelTarget.sampleType}` : ''}` : undefined}
+        description="The lab will not run any test on this order. It stays on the patient's record as cancelled."
+        consequences={[
+          'Pending tests on this order are withdrawn and will not be resulted.',
+          'The lab is told the order was cancelled by the doctor.',
+          'If testing is still needed, a new order has to be raised.',
+        ]}
+        reason={{ label: 'Reason for cancelling', placeholder: 'e.g. Ordered for the wrong patient', maxLength: 200 }}
+        confirmLabel="Cancel order"
+        busyLabel="Cancelling…"
+        cancelLabel="Keep order"
+        errorFallback="Could not cancel the lab order."
+        onClose={() => setCancelTarget(null)}
+        onConfirm={(why) => (cancelTarget ? handleCancel(cancelTarget, why) : Promise.resolve())}
+      />
     </div>
   );
 };

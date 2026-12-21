@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { authService, ActiveSession, MfaSetupData, MfaStatus } from '../../services/authService';
 import { useAuth } from '../../context/AuthContext';
 import { formatIp, parseUserAgent, timeAgo } from '../../utils/device';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 
 const roleGradients: Record<string, string> = {
   PATIENT: 'from-blue-500 to-cyan-400',
@@ -50,6 +51,7 @@ export const SecurityPage: React.FC = () => {
   const [sessions, setSessions] = useState<ActiveSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [sessionBusy, setSessionBusy] = useState('');
+  const [sessionTarget, setSessionTarget] = useState<ActiveSession | 'others' | null>(null);
 
   const gradient = roleGradients[user?.role || 'PATIENT'];
 
@@ -91,10 +93,8 @@ export const SecurityPage: React.FC = () => {
         await logout();
         return;
       }
+      setSessionTarget(null);
       setNotice(res.message || 'Session signed out.');
-      await loadSessions();
-    } catch (e: any) {
-      setError(errMsg(e, 'Could not sign out that session. Please try again.'));
       await loadSessions();
     } finally {
       setSessionBusy('');
@@ -107,10 +107,9 @@ export const SecurityPage: React.FC = () => {
     setNotice('');
     try {
       const res = await authService.sessions.revokeOthers();
+      setSessionTarget(null);
       setNotice(res.message || 'Other sessions signed out.');
       await loadSessions();
-    } catch (e: any) {
-      setError(errMsg(e, 'Could not sign out the other sessions. Please try again.'));
     } finally {
       setSessionBusy('');
     }
@@ -601,7 +600,7 @@ export const SecurityPage: React.FC = () => {
           {otherSessions.length > 0 && (
             <button
               type="button"
-              onClick={revokeOthers}
+              onClick={() => setSessionTarget('others')}
               disabled={sessionBusy !== ''}
               className="px-4 py-2.5 rounded-xl text-sm font-semibold text-error-600 dark:text-error-400 bg-error-50 dark:bg-error-950/30 hover:bg-error-100 dark:hover:bg-error-950/50 disabled:opacity-50 transition-all flex items-center gap-2 flex-shrink-0"
             >
@@ -669,7 +668,7 @@ export const SecurityPage: React.FC = () => {
                     {!s.current && (
                       <button
                         type="button"
-                        onClick={() => revokeOne(s)}
+                        onClick={() => setSessionTarget(s)}
                         disabled={sessionBusy !== ''}
                         className="px-3 py-2 rounded-xl text-xs font-semibold text-error-600 dark:text-error-400 bg-white dark:bg-neutral-800 border border-error-200 dark:border-error-800/60 hover:bg-error-50 dark:hover:bg-error-950/30 disabled:opacity-50 transition-all flex-shrink-0 flex items-center gap-1.5"
                       >
@@ -709,6 +708,39 @@ export const SecurityPage: React.FC = () => {
           </div>
         </div>
       </div>
+      <ConfirmActionModal
+        open={sessionTarget !== null}
+        tone="warning"
+        title={sessionTarget === 'others' ? 'Sign out all other devices?' : 'Sign out this device?'}
+        subject={sessionTarget === 'others'
+          ? `${otherSessions.length} other ${otherSessions.length === 1 ? 'session' : 'sessions'} on ${user?.email || 'your account'}`
+          : sessionTarget
+            ? `${parseUserAgent(sessionTarget.userAgent).label} · ${formatIp(sessionTarget.ipAddress)} · last active ${timeAgo(sessionTarget.lastActiveAt)}`
+            : undefined}
+        description={sessionTarget === 'others'
+          ? 'Every browser signed in with your account except this one is signed out at once.'
+          : 'That browser is signed out of your account right away and has to sign in again.'}
+        consequences={sessionTarget === 'others'
+          ? [
+              'Everyone else using your account is logged out and must sign in again.',
+              'This device stays signed in.',
+              'If you do not recognise a session, also change your password.',
+            ]
+          : [
+              'That browser loses access to your account immediately.',
+              'Its session cannot be resumed — it has to sign in again.',
+              'This device stays signed in.',
+            ]}
+        confirmLabel={sessionTarget === 'others' ? 'Sign out other devices' : 'Sign out this device'}
+        busyLabel="Signing out…"
+        cancelLabel="Keep signed in"
+        errorFallback={sessionTarget === 'others' ? 'Could not sign out the other sessions. Please try again.' : 'Could not sign out that session. Please try again.'}
+        onClose={() => setSessionTarget(null)}
+        onConfirm={() => {
+          if (sessionTarget === 'others') return revokeOthers();
+          return sessionTarget ? revokeOne(sessionTarget) : Promise.resolve();
+        }}
+      />
     </div>
   );
 };

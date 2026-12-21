@@ -6,6 +6,7 @@ import PatientAuditFlyout from '../../components/PatientAuditFlyout';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import { useToast, ToastContainer } from '../../components/Toast';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 import { copyText } from '../../utils/clipboard';
 import {
   AnimatePresence,
@@ -258,6 +259,7 @@ export const UserManagementPage: React.FC = () => {
   const [toggleStep, setToggleStep] = useState<'confirm' | 'success'>('confirm');
   const [toggleLoading, setToggleLoading] = useState(false);
   const [toggleError, setToggleError] = useState<string | null>(null);
+  const [revokeInviteTarget, setRevokeInviteTarget] = useState<StaffInvite | null>(null);
 
   // Staff invitations
   const invitesApi = useApi<StaffInvite[]>(() => inviteService.list());
@@ -368,10 +370,9 @@ export const UserManagementPage: React.FC = () => {
     setBusyInviteId(inv.id);
     try {
       const res: any = await inviteService.revoke(inv.id);
+      setRevokeInviteTarget(null);
       toast.success(res?.message || 'Invitation revoked.');
       void invitesApi.reload();
-    } catch (err) {
-      toast.error(apiMessage(err, 'Failed to revoke invitation.'));
     } finally {
       setBusyInviteId(null);
     }
@@ -783,7 +784,7 @@ export const UserManagementPage: React.FC = () => {
                           {busyInviteId === inv.id ? 'Working…' : 'New link'}
                         </button>
                         <button
-                          onClick={() => void handleRevokeInvite(inv)}
+                          onClick={() => setRevokeInviteTarget(inv)}
                           disabled={busyInviteId === inv.id}
                           title="Revoke this invitation"
                           className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-950/50 transition-all disabled:opacity-50"
@@ -1234,6 +1235,24 @@ export const UserManagementPage: React.FC = () => {
         open={auditTarget !== null}
         onClose={() => setAuditTarget(null)}
         patient={auditTarget ? { id: auditTarget.id, firstName: auditTarget.firstName, lastName: auditTarget.lastName, email: auditTarget.email } : null}
+      />
+
+      <ConfirmActionModal
+        open={revokeInviteTarget !== null}
+        title="Revoke this invitation?"
+        subject={revokeInviteTarget ? `${revokeInviteTarget.firstName} ${revokeInviteTarget.lastName} · ${revokeInviteTarget.email} · ${revokeInviteTarget.role.toLowerCase()}` : undefined}
+        description="The invitation link stops working straight away, so the invitee can no longer join with it."
+        consequences={[
+          'The invite link they were sent stops working immediately.',
+          'No staff account is created from this invitation.',
+          'If they still need access, a new invitation has to be sent.',
+        ]}
+        confirmLabel="Revoke invitation"
+        busyLabel="Revoking…"
+        cancelLabel="Keep invitation"
+        errorFallback="Failed to revoke invitation."
+        onClose={() => setRevokeInviteTarget(null)}
+        onConfirm={() => (revokeInviteTarget ? handleRevokeInvite(revokeInviteTarget) : Promise.resolve())}
       />
 
       <ToastContainer toasts={toast.toasts} onClose={toast.removeToast} />

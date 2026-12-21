@@ -14,6 +14,7 @@ import {
 } from '../../services/emrService';
 import { ClaimBadge, ClaimPipeline, InvoiceBadge, METHOD_META, Money, PaidMeter, Timeline } from './ui';
 import { ClaimControls } from './ClaimControls';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 
 const MANUAL_METHODS: PaymentMethod[] = ['CASH', 'TRANSFER', 'CARD', 'HMO'];
 const REFERENCE_NEEDED: PaymentMethod[] = ['TRANSFER', 'CARD', 'PAYSTACK'];
@@ -33,6 +34,7 @@ export const InvoiceFlyout: React.FC<Props> = ({ invoiceId, onClose, onChanged, 
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [voidOpen, setVoidOpen] = useState(false);
   const [paidNow, setPaidNow] = useState(false);
 
   // Payment form
@@ -133,20 +135,12 @@ export const InvoiceFlyout: React.FC<Props> = ({ invoiceId, onClose, onChanged, 
     }
   };
 
-  const voidInvoice = async () => {
+  const voidInvoice = async (reason: string) => {
     if (!invoice) return;
-    const reason = window.prompt('Why are you voiding this invoice? (3–200 characters)');
-    if (reason === null) return;
-    setBusy('void');
-    try {
-      const updated = await billingService.voidInvoice(invoice.id, reason.trim());
-      patch(updated);
-      success('Invoice voided.');
-    } catch (err) {
-      toastError(apiMessage(err, 'Could not void the invoice.'));
-    } finally {
-      setBusy(null);
-    }
+    const updated = await billingService.voidInvoice(invoice.id, reason);
+    patch(updated);
+    setVoidOpen(false);
+    success('Invoice voided.');
   };
 
   const payable = !!invoice && invoice.status !== 'VOID' && invoice.balanceKobo > 0;
@@ -490,11 +484,10 @@ export const InvoiceFlyout: React.FC<Props> = ({ invoiceId, onClose, onChanged, 
 
                     {canVoid && invoice.status !== 'VOID' && invoice.amountPaidKobo === 0 && (
                       <button
-                        onClick={voidInvoice}
-                        disabled={busy === 'void'}
+                        onClick={() => setVoidOpen(true)}
                         className="w-full px-4 py-2.5 rounded-xl border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 text-sm font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/30 disabled:opacity-60"
                       >
-                        {busy === 'void' ? 'Voiding…' : 'Void this invoice'}
+                        Void this invoice
                       </button>
                     )}
                   </>
@@ -504,6 +497,29 @@ export const InvoiceFlyout: React.FC<Props> = ({ invoiceId, onClose, onChanged, 
           </motion.div>
         )}
       </AnimatePresence>
+      <ConfirmActionModal
+        open={voidOpen && !!invoice}
+        title="Void this invoice?"
+        subject={invoice ? `${invoice.invoiceNumber} · ${formatNaira(invoice.totalKobo)}` : undefined}
+        description="Voiding cancels this invoice for good. It remains on record marked as void, and cannot be reopened, edited, paid or claimed."
+        consequences={[
+          'The outstanding balance is cleared and the invoice can no longer be paid.',
+          'The reason you give is saved and shown on the voided invoice.',
+          'This cannot be undone — raise a new invoice if payment is still owed.',
+        ]}
+        requireText={{
+          label: `Type the invoice number to confirm (${invoice?.invoiceNumber ? `e.g. ${invoice.invoiceNumber}` : ''})`,
+          expected: invoice?.invoiceNumber ?? '',
+          placeholder: invoice?.invoiceNumber,
+        }}
+        reason={{ label: 'Reason for voiding', placeholder: 'e.g. Raised against the wrong patient', required: true, minLength: 3, maxLength: 200 }}
+        confirmLabel="Void invoice"
+        busyLabel="Voiding…"
+        cancelLabel="Keep invoice"
+        errorFallback="Could not void the invoice."
+        onClose={() => setVoidOpen(false)}
+        onConfirm={voidInvoice}
+      />
       <ToastContainer toasts={toasts} onClose={removeToast} />
     </>
   );

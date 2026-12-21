@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useApi } from '../../hooks/useApi';
 import { useToast, ToastContainer } from '../../components/Toast';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 import {
   AnimatePresence,
   AnimatedNumber,
@@ -88,7 +89,7 @@ const SubscriptionPage: React.FC = () => {
   const [busy, setBusy] = useState<'checkout' | 'cancel' | 'retention' | 'verify' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ title: string; body: string; cta: string; run: () => void } | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
 
   // Seed the pickers from the clinic's real subscription once it loads.
   useEffect(() => {
@@ -171,28 +172,18 @@ const SubscriptionPage: React.FC = () => {
     }
   };
 
-  const openCancel = () => {
-    const duringTrial = status === 'TRIALING' || org.status === 'TRIALING';
-    setConfirm({
-      title: duringTrial ? 'End your free trial now?' : 'Cancel renewal?',
-      body: duringTrial
-        ? 'Your trial ends immediately and your team loses access to the clinic workspace today. You would need support to reactivate it.'
-        : `Your plan stays active until ${formatDate(sub?.periodEnd)} and will not renew. After that the clinic becomes read-only, and data is kept for ${org.dataRetentionDays} days.`,
-      cta: duringTrial ? 'End trial' : 'Cancel renewal',
-      run: async () => {
-        setConfirm(null);
-        setBusy('cancel');
-        try {
-          const fresh = await subscriptionService.cancel();
-          setData(fresh);
-          toast.success(duringTrial ? 'Your trial has been ended.' : `Renewal cancelled. Access continues until ${formatDate(fresh.subscription?.periodEnd)}.`);
-        } catch (err) {
-          toast.error(apiErrorMessage(err, 'Could not update your subscription.'));
-        } finally {
-          setBusy(null);
-        }
-      },
-    });
+  const onTrial = status === 'TRIALING' || org.status === 'TRIALING';
+
+  const cancelSubscription = async () => {
+    setBusy('cancel');
+    try {
+      const fresh = await subscriptionService.cancel();
+      setData(fresh);
+      setCancelOpen(false);
+      toast.success(onTrial ? 'Your trial has been ended.' : `Renewal cancelled. Access continues until ${formatDate(fresh.subscription?.periodEnd)}.`);
+    } finally {
+      setBusy(null);
+    }
   };
 
   const saveRetention = async () => {
@@ -521,7 +512,7 @@ const SubscriptionPage: React.FC = () => {
                 </p>
                 <button
                   type="button"
-                  onClick={openCancel}
+                  onClick={() => setCancelOpen(true)}
                   disabled={busy !== null}
                   className="px-5 py-2.5 rounded-xl font-semibold text-sm text-error-700 dark:text-error-300 border border-error-200 dark:border-error-800 bg-white dark:bg-neutral-900 hover:bg-error-50 dark:hover:bg-error-900/20 disabled:opacity-50 transition-colors"
                 >
@@ -533,38 +524,34 @@ const SubscriptionPage: React.FC = () => {
         </Reveal>
       </div>
 
-      {/* Confirm dialog */}
-      <AnimatePresence>
-        {confirm && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-            onClick={() => setConfirm(null)}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.94, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              transition={{ duration: 0.22, ease: EASE_OUT }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-2xl bg-white dark:bg-neutral-900 p-6 shadow-elevation-4 border border-neutral-200/70 dark:border-neutral-700/60"
-            >
-              <h3 className="font-headline font-bold text-lg text-neutral-900 dark:text-white mb-2">{confirm.title}</h3>
-              <p className="text-sm text-neutral-600 dark:text-neutral-300 mb-6">{confirm.body}</p>
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setConfirm(null)} className="px-4 py-2.5 rounded-xl text-sm font-semibold text-neutral-700 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors">
-                  Keep my plan
-                </button>
-                <button type="button" onClick={confirm.run} className="px-4 py-2.5 rounded-xl text-sm font-bold text-white bg-error-600 hover:bg-error-700 transition-colors">
-                  {confirm.cta}
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <ConfirmActionModal
+        open={cancelOpen}
+        tone={onTrial ? 'danger' : 'warning'}
+        title={onTrial ? 'End your free trial now?' : 'Cancel your renewal?'}
+        subject={`${org.name} · ${sub?.planCode ?? org.plan} ${sub?.cycle === 'YEARLY' ? 'yearly' : 'monthly'}`}
+        description={onTrial
+          ? 'Your trial ends today and the clinic workspace switches off for everyone on your team. There is no way to restart the trial — reactivating needs MediCore support.'
+          : `Your plan stays active until ${formatDate(sub?.periodEnd)} and then stops renewing. After that the clinic becomes read-only.`}
+        consequences={onTrial
+          ? [
+              'Every staff and patient account loses access to the workspace immediately.',
+              'Your clinic data is kept for the retention period, but you cannot sign in to it.',
+              'Restarting a trial is not possible; support has to reactivate the clinic.',
+            ]
+          : [
+              `Access continues as normal until ${formatDate(sub?.periodEnd)}.`,
+              'No further charges are made after the current period.',
+              `After the period ends the clinic becomes read-only; records are kept for ${org.dataRetentionDays} days.`,
+              'You can subscribe again before the period ends to keep everything running.',
+            ]}
+        requireText={onTrial ? { label: `Type the clinic name to confirm (${org.name})`, expected: org.name, placeholder: org.name } : undefined}
+        confirmLabel={onTrial ? 'End trial now' : 'Cancel renewal'}
+        busyLabel={onTrial ? 'Ending trial…' : 'Cancelling…'}
+        cancelLabel={onTrial ? 'Keep my trial' : 'Keep my plan'}
+        errorFallback="Could not update your subscription."
+        onClose={() => setCancelOpen(false)}
+        onConfirm={cancelSubscription}
+      />
 
       <ToastContainer toasts={toast.toasts} onClose={toast.removeToast} />
     </PageTransition>
