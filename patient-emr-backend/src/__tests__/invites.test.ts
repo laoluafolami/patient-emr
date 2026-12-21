@@ -66,6 +66,27 @@ describe('Staff invitations', () => {
     expect(existing.status).toBe(409);
   });
 
+  it('builds the invite link from FRONTEND_URL, ignoring an Origin header that points at the API', async () => {
+    const previous = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = 'https://app.medicore.health/';
+    try {
+      const res = await api()
+        .post('/api/invites')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Origin', 'http://localhost:3001')
+        .send({ email: inviteEmail('origin'), firstName: 'Ada', lastName: 'Lovelace', role: 'NURSE' });
+      expect(res.status).toBe(201);
+      createdInviteIds.push(res.body.data.invite.id);
+      const url = new URL(res.body.data.inviteUrl);
+      expect(url.origin).toBe('https://app.medicore.health');
+      expect(url.pathname).toBe('/accept-invite');
+      expect(url.searchParams.get('token')).toBeTruthy();
+    } finally {
+      if (previous === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = previous;
+    }
+  });
+
   it('creates an invite link without storing the raw token or exposing a password', async () => {
     const email = inviteEmail('create');
     const res = await createInvite({ email });

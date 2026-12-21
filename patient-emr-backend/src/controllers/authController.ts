@@ -10,6 +10,7 @@ import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
 import { loadSettings, LOCKOUT_MINUTES } from '../utils/settings';
 import { isPlatformRole, organisationAccessError } from '../utils/subscription';
+import { publicAppUrl } from '../utils/appUrl';
 
 // Devices that can be signed in to one account at the same time.
 const MAX_SESSIONS = 5;
@@ -284,10 +285,7 @@ export const forgotPassword = async (req: Request, res: Response, next: NextFunc
         },
       });
 
-      // Prefer the origin the user is actually on (e.g. a preview/proxy URL) so the
-      // emailed link points back at the same deployment.
-      const frontendUrl = (req.headers.origin || process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
-      const resetUrl = `${frontendUrl}/reset-password?token=${resetToken}`;
+      const resetUrl = `${publicAppUrl(req)}/reset-password?token=${resetToken}`;
       if (process.env.NODE_ENV !== 'production') {
         console.log('🔑 Password reset link:', resetUrl);
       }

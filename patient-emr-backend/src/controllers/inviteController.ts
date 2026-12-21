@@ -9,6 +9,7 @@ import { sendEmail, emailTemplates } from '../utils/email';
 import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
 import { assertWithinPlanLimit } from '../utils/subscription';
+import { publicAppUrl } from '../utils/appUrl';
 
 const INVITE_TTL_HOURS = 72;
 
@@ -32,10 +33,7 @@ const newInviteToken = (): string => crypto.randomBytes(32).toString('base64url'
 
 const inviteExpiry = (): Date => new Date(Date.now() + INVITE_TTL_HOURS * 60 * 60 * 1000);
 
-const frontendUrl = (req: Request): string =>
-  (req.headers.origin || process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
-
-const inviteUrlFor = (req: Request, token: string): string => `${frontendUrl(req)}/accept-invite?token=${token}`;
+const inviteUrlFor = (req: Request, token: string): string => `${publicAppUrl(req)}/accept-invite?token=${token}`;
 
 const serializeInvite = (invite: {
   id: string;
