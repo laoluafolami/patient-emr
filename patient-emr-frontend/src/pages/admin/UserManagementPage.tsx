@@ -829,7 +829,7 @@ export const UserManagementPage: React.FC = () => {
               <div className="border-t border-orange-200 dark:border-orange-800/50" />
               <div>
                 <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">Invitation link</span>
-                <p className="mt-1 text-xs font-mono text-neutral-700 dark:text-neutral-200 break-all bg-white dark:bg-neutral-800 border border-orange-200 dark:border-orange-800/50 rounded-lg px-2.5 py-2">{inviteResult.inviteUrl}</p>
+                <p className="mt-1 text-xs font-mono text-neutral-700 dark:text-neutral-200 break-all select-all bg-white dark:bg-neutral-800 border border-orange-200 dark:border-orange-800/50 rounded-lg px-2.5 py-2">{inviteResult.inviteUrl}</p>
                 <div className="flex items-center gap-2 mt-2">
                   <button
                     onClick={() => copyInviteLink(inviteResult.inviteUrl)}

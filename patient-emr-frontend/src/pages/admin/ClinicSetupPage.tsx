@@ -353,7 +353,7 @@ const ClinicSetupPage: React.FC = () => {
                     <p className="text-sm font-semibold text-secondary-800 dark:text-secondary-200">Invite link for {inviteResult.invite.firstName} {inviteResult.invite.lastName} ({inviteResult.invite.email})</p>
                     <p className="mt-1 text-xs text-secondary-700/80 dark:text-secondary-300/80">Expires in {inviteResult.expiresInHours} hours. Share it over a trusted channel.</p>
                     <div className="mt-2 flex flex-col sm:flex-row gap-2">
-                      <p className="flex-1 font-mono text-xs text-neutral-700 dark:text-neutral-200 break-all bg-white dark:bg-neutral-800 border border-secondary-200 dark:border-secondary-800 rounded-lg px-2.5 py-2">{inviteResult.inviteUrl}</p>
+                      <p className="flex-1 font-mono text-xs text-neutral-700 dark:text-neutral-200 break-all select-all bg-white dark:bg-neutral-800 border border-secondary-200 dark:border-secondary-800 rounded-lg px-2.5 py-2">{inviteResult.inviteUrl}</p>
                       <button type="button" onClick={() => copyLink(inviteResult.inviteUrl)} className="px-3 py-2 rounded-lg text-xs font-semibold text-white bg-secondary-600 hover:bg-secondary-700 whitespace-nowrap">Copy link</button>
                     </div>
                   </motion.div>
