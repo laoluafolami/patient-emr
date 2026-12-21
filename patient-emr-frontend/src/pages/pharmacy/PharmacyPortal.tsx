@@ -16,7 +16,16 @@ const icon = (d: string) => (
   </svg>
 );
 
-const navItems: NavItem[] = [
+// Admins can open this portal from their sidebar, so give them a way back out.
+const adminDashboardNavItem: NavItem = {
+  id: 'admin-dashboard',
+  label: 'Admin Dashboard',
+  path: '/admin/dashboard',
+  section: 'Admin',
+  icon: icon('M11 19l-7-7 7-7m8 14l-7-7 7-7'),
+};
+
+const portalNavItems: NavItem[] = [
   {
     id: 'queue',
     label: 'Dispensing Queue',
@@ -53,7 +62,9 @@ const navItems: NavItem[] = [
  */
 export const PharmacyPortal: React.FC = () => {
   const { user } = useAuth();
-  const role = user?.role === 'ADMIN' ? 'ADMIN' : 'PHARMACIST';
+  const isAdmin = user?.role === 'ADMIN';
+  const role = isAdmin ? 'ADMIN' : 'PHARMACIST';
+  const navItems = isAdmin ? [adminDashboardNavItem, ...portalNavItems] : portalNavItems;
 
   return (
     <DashboardLayout navItems={navItems} role={role}>

@@ -8,7 +8,20 @@ import { ProfilePage } from '../shared/ProfilePage';
 import { ChangePasswordPage } from '../shared/ChangePasswordPage';
 import { SecurityPage } from '../shared/SecurityPage';
 
-const navItems: NavItem[] = [
+// Admins can open this portal from their sidebar, so give them a way back out.
+const adminDashboardNavItem: NavItem = {
+  id: 'admin-dashboard',
+  label: 'Admin Dashboard',
+  path: '/admin/dashboard',
+  section: 'Admin',
+  icon: (
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" className="w-5 h-5">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
+    </svg>
+  ),
+};
+
+const portalNavItems: NavItem[] = [
   {
     id: 'billing',
     label: 'Billing & Payments',
@@ -39,7 +52,9 @@ const navItems: NavItem[] = [
  */
 export const AccountsPortal: React.FC = () => {
   const { user } = useAuth();
-  const role = user?.role === 'ADMIN' ? 'ADMIN' : 'ACCOUNTS';
+  const isAdmin = user?.role === 'ADMIN';
+  const role = isAdmin ? 'ADMIN' : 'ACCOUNTS';
+  const navItems = isAdmin ? [adminDashboardNavItem, ...portalNavItems] : portalNavItems;
 
   return (
     <DashboardLayout navItems={navItems} role={role}>
