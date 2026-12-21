@@ -287,6 +287,16 @@ describe('Staff invitations', () => {
     const late = await otherClinicUser(lateEmail);
     createdUserIds.push(late.id);
 
+    // The accept page learns about the clash on load, before the invitee picks a password.
+    const looksTaken = await api().get(`/api/invites/token/${token}`);
+    expect(looksTaken.status).toBe(200);
+    expect(looksTaken.body.data.invite.accountExists).toBe(true);
+
+    const fresh = await createInvite({ email: inviteEmail('notregistered'), role: 'NURSE' });
+    expect(fresh.status).toBe(201);
+    const looksFree = await api().get(`/api/invites/token/${tokenFromUrl(fresh.body.data.inviteUrl)}`);
+    expect(looksFree.body.data.invite.accountExists).toBe(false);
+
     const resent = await api().post(`/api/invites/${invite.body.data.invite.id}/resend`).set('Authorization', `Bearer ${adminToken}`);
     expect(resent.status).toBe(409);
 

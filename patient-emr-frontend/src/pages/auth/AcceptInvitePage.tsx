@@ -24,7 +24,7 @@ const EyeIcon = ({ open }: { open: boolean }) =>
     </svg>
   );
 
-type Stage = 'verifying' | 'invalid' | 'form';
+type Stage = 'verifying' | 'invalid' | 'exists' | 'form';
 
 const AcceptInvitePage: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
@@ -55,7 +55,7 @@ const AcceptInvitePage: React.FC = () => {
         const info = await inviteService.getByToken(token);
         if (cancelled) return;
         setInvite(info);
-        setStage('form');
+        setStage(info.accountExists ? 'exists' : 'form');
       } catch (err) {
         if (cancelled) return;
         setInvalidMessage(apiMessage(err, 'This invitation is invalid, has expired, or was already used. Ask your administrator for a new one.'));
@@ -146,6 +146,27 @@ const AcceptInvitePage: React.FC = () => {
                   <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-6">{invalidMessage}</p>
                   <Link to="/login" className="inline-block py-3 px-6 rounded-xl font-semibold text-white bg-gradient-to-r from-primary-500 to-secondary-500 hover:scale-[1.02] transition-all">
                     Back to Sign In
+                  </Link>
+                </motion.div>
+              )}
+
+              {stage === 'exists' && invite && (
+                <motion.div key="exists" className="text-center py-4" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}>
+                  <motion.div className="inline-flex items-center justify-center w-20 h-20 rounded-full bg-yellow-50 dark:bg-yellow-900/30 mb-6"
+                    initial={{ scale: 0, rotate: -12 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: 'spring', stiffness: 280, damping: 15 }}>
+                    <svg className="w-10 h-10 text-yellow-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                    </svg>
+                  </motion.div>
+                  <h2 className="text-xl font-bold text-neutral-900 dark:text-white font-headline mb-3">You already have an account</h2>
+                  <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-2">
+                    This invitation was sent to <span className="font-mono text-neutral-700 dark:text-neutral-300">{invite.email}</span>, which already has a MediCore account — so there is no new password to set here.
+                  </p>
+                  <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-6">
+                    Sign in with that account instead, or ask your clinic administrator to send a new invitation to a different email address.
+                  </p>
+                  <Link to="/login" className="inline-block w-full py-3 px-6 rounded-xl font-semibold text-white bg-gradient-to-r from-primary-500 to-secondary-500 shadow-elevation-2 hover:shadow-elevation-3 hover:scale-[1.02] active:scale-[0.98] transition-all">
+                    Sign In Instead →
                   </Link>
                 </motion.div>
               )}

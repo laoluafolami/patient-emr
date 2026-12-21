@@ -737,6 +737,8 @@ export interface InviteTokenInfo {
   role: Role;
   roleLabel: string;
   expiresAt: string;
+  /** True when this email already belongs to an account, so the invite cannot be accepted. */
+  accountExists?: boolean;
 }
 
 export const inviteService = {

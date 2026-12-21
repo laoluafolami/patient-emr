@@ -298,6 +298,9 @@ export const getInviteByToken = async (req: Request, res: Response, next: NextFu
           role: invite.role,
           roleLabel: ROLE_LABELS[invite.role as InvitableRole] ?? invite.role,
           expiresAt: invite.expiresAt,
+          // Tells the accept page up front when the email already has an account (here or at
+          // another clinic) so it can say so before the invitee picks a password.
+          accountExists: Boolean(await findAccountByEmail(invite.email)),
         },
       },
     });
