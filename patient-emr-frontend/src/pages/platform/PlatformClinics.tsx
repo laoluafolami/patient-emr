@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -138,6 +138,10 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
   const [planCode, setPlanCode] = useState('');
   const [cycle, setCycle] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
   const [mfaTarget, setMfaTarget] = useState<any | null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
+
+  // The fly-out scrolls; bring the confirmation back into view after an action taken further down.
+  useEffect(() => { if (notice) noticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [notice]);
 
   const load = useCallback(() => {
     setError(null);
@@ -167,7 +171,7 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
 
   return (
     <div className="space-y-5">
-      {notice && <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 px-4 py-2.5 text-sm text-emerald-700 dark:text-emerald-300">{notice}</motion.div>}
+      {notice && <motion.div ref={noticeRef} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 px-4 py-2.5 text-sm text-emerald-700 dark:text-emerald-300">{notice}</motion.div>}
       {actionError && <ErrorNote message={actionError} />}
 
       {/* Identity card */}
