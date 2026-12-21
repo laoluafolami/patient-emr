@@ -400,7 +400,7 @@ router.post(
     if (!password) throw new ApiError(400, 'Enter your own password to confirm this reset.');
     const actor = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { password: true } });
     if (!actor || !(await bcrypt.compare(password, actor.password))) {
-      throw new ApiError(401, 'Your password is incorrect.');
+      throw new ApiError(403, 'Your password is incorrect.');
     }
 
     await prisma.$transaction([

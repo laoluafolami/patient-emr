@@ -169,13 +169,13 @@ describe('Two-factor authentication (TOTP + recovery codes)', () => {
       .post('/api/auth/mfa/recovery-codes')
       .set('Authorization', `Bearer ${token}`)
       .send({ password: 'WrongPassword1!', code: generateTotp(secret) });
-    expect(regenBad.status).toBe(401);
+    expect(regenBad.status).toBe(403);
 
     // 8. Disabling needs both password and a current code.
     const badDisable = await api().post('/api/auth/mfa/disable').set('Authorization', `Bearer ${token}`).send({ password, code: '000000' });
     expect(badDisable.status).toBe(400);
     const badPwDisable = await api().post('/api/auth/mfa/disable').set('Authorization', `Bearer ${token}`).send({ password: 'WrongPassword1!', code: generateTotp(secret) });
-    expect(badPwDisable.status).toBe(401);
+    expect(badPwDisable.status).toBe(403);
 
     const disable = await api().post('/api/auth/mfa/disable').set('Authorization', `Bearer ${token}`).send({ password, code: generateTotp(secret) });
     expect(disable.status).toBe(200);

@@ -104,7 +104,7 @@ export const disableMfa = async (req: Request, res: Response, next: NextFunction
     if (!password || !code) throw new ApiError(400, 'Enter your password and a current authenticator code.');
 
     if (!(await bcrypt.compare(password, user.password))) {
-      throw new ApiError(401, 'Your password is incorrect.');
+      throw new ApiError(403, 'Your password is incorrect.');
     }
     if (!verifyTotp(decryptSecret(user.mfaSecret), code)) {
       throw new ApiError(400, 'That authenticator code is not valid.');
@@ -136,7 +136,7 @@ export const regenerateRecoveryCodes = async (req: Request, res: Response, next:
     if (!password || !code) throw new ApiError(400, 'Enter your password and a current authenticator code.');
 
     if (!(await bcrypt.compare(password, user.password))) {
-      throw new ApiError(401, 'Your password is incorrect.');
+      throw new ApiError(403, 'Your password is incorrect.');
     }
     if (!verifyTotp(decryptSecret(user.mfaSecret), code)) {
       throw new ApiError(400, 'That authenticator code is not valid.');

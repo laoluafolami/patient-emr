@@ -112,7 +112,7 @@ describe('Platform owner: reset a clinic administrator\'s MFA (break-glass)', ()
     const missing = await api().post(resetUrl(clinicId, adminId)).set(auth(ownerToken)).send({});
     expect(missing.status).toBe(400);
     const wrong = await api().post(resetUrl(clinicId, adminId)).set(auth(ownerToken)).send({ password: 'NotMyPassword1!' });
-    expect(wrong.status).toBe(401);
+    expect(wrong.status).toBe(403);
     expect(wrong.body.message).toMatch(/password is incorrect/i);
 
     const state = await adminState();
