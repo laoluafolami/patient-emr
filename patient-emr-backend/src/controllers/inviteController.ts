@@ -10,6 +10,7 @@ import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
 import { assertWithinPlanLimit } from '../utils/subscription';
 import { inviteAppUrl } from '../utils/appUrl';
+import { findAccountByEmail, isUniqueViolation } from '../utils/accountLookup';
 
 const INVITE_TTL_HOURS = 72;
 
@@ -125,7 +126,8 @@ export const createInvite = async (req: Request, res: Response, next: NextFuncti
     // Inviting someone takes a seat: enforce the plan's doctor/staff limits up front.
     await assertWithinPlanLimit(req.user!.organisationId, normalizedRole === 'DOCTOR' ? 'DOCTOR' : 'STAFF');
 
-    const existingUser = await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } });
+    // Emails are global: the account may belong to another clinic, which tenant scoping hides.
+    const existingUser = await findAccountByEmail(normalizedEmail);
     if (existingUser) {
       throw new ApiError(409, 'An account with this email address already exists.');
     }
@@ -240,6 +242,10 @@ export const resendInvite = async (req: Request, res: Response, next: NextFuncti
         ? 'This invitation was already accepted.'
         : 'This invitation was revoked. Create a new invitation instead.');
     }
+    // The invitee may have signed up with this email after the invite was created.
+    if (await findAccountByEmail(existing.email)) {
+      throw new ApiError(409, 'An account with this email address already exists. Revoke this invitation instead.');
+    }
 
     const token = newInviteToken();
     const invite = await prisma.invite.update({
@@ -271,6 +277,7 @@ const findUsableInvite = async (token: string) => {
 };
 
 const INVITE_GONE_MESSAGE = 'This invitation is invalid, has expired, or was already used. Ask your administrator for a new one.';
+const EXISTING_ACCOUNT_MESSAGE = 'An account with this email address already exists. Sign in with it instead, or ask your administrator to invite a different email address.';
 
 /**
  * GET /api/invites/token/:token
@@ -331,9 +338,11 @@ export const acceptInvite = async (req: Request, res: Response, next: NextFuncti
     // The invitee is not signed in yet, so the invite's organisation is the tenant for the
     // account, the role profile and the audit entry created below.
     await runWithTenant(invite.organisationId, async () => {
-    const existingUser = await prisma.user.findUnique({ where: { email: invite.email }, select: { id: true } });
+    // Global check: the email may already be an account at another clinic (the invite is for a
+    // different address, or the invitee signed up after it was sent).
+    const existingUser = await findAccountByEmail(invite.email);
     if (existingUser) {
-      throw new ApiError(409, 'An account with this email already exists. Please sign in instead.');
+      throw new ApiError(409, EXISTING_ACCOUNT_MESSAGE);
     }
 
     const hashedPassword = await bcrypt.hash(password, 12);
@@ -365,6 +374,10 @@ export const acceptInvite = async (req: Request, res: Response, next: NextFuncti
         },
         select: { id: true, email: true, firstName: true, lastName: true, role: true },
       });
+    }).catch((error: unknown) => {
+      // Race: the same email was registered (here or at another clinic) between the check and the insert.
+      if (isUniqueViolation(error)) throw new ApiError(409, EXISTING_ACCOUNT_MESSAGE);
+      throw error;
     });
 
     await logActivity(user.id, 'INVITE_ACCEPTED', 'invites', invite.id, { email: user.email, role: user.role }, req);

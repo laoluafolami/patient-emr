@@ -9,6 +9,7 @@ import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
 import { nextPatientId } from '../utils/patientId';
 import { assertWithinPlanLimit } from '../utils/subscription';
+import { findAccountByEmail, isUniqueViolation } from '../utils/accountLookup';
 
 /**
  * POST /api/users
@@ -39,10 +40,8 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
       throw new ApiError(400, 'Invalid role. Must be PATIENT, NURSE, DOCTOR, ADMIN, FRONT_DESK, LAB_TECHNICIAN, PHARMACIST, or ACCOUNTS.');
     }
 
-    // Check if email already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email: email.trim().toLowerCase() },
-    });
+    // Check if email already exists (across every clinic — emails are globally unique)
+    const existingUser = await findAccountByEmail(email.trim().toLowerCase());
 
     if (existingUser) {
       throw new ApiError(409, 'An account with this email address already exists.');
@@ -90,6 +89,9 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
         status: true,
         createdAt: true,
       },
+    }).catch((error: unknown) => {
+      if (isUniqueViolation(error)) throw new ApiError(409, 'An account with this email address already exists.');
+      throw error;
     });
 
     // Send welcome email with credentials

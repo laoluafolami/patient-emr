@@ -1,6 +1,7 @@
 import request from 'supertest';
 import app from '../app';
 import prisma from '../lib/prisma';
+import { runWithTenant } from '../lib/tenant';
 
 const api = () => request(app);
 
@@ -19,6 +20,7 @@ describe('Staff invitations', () => {
   const inviteEmail = (name: string) => `invitee.${name}.${runId}@example.com`;
   const createdInviteIds: string[] = [];
   const createdUserIds: string[] = [];
+  const createdOrgIds: string[] = [];
 
   beforeAll(async () => {
     adminToken = await login('admin@emr.health', 'Admin@EMR2024!');
@@ -33,6 +35,7 @@ describe('Staff invitations', () => {
       await prisma.nurseProfile.deleteMany({ where: { userId: { in: createdUserIds } } });
       await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
       await prisma.invite.deleteMany({ where: { id: { in: createdInviteIds } } });
+      await prisma.organisation.deleteMany({ where: { id: { in: createdOrgIds } } });
     } catch (e) {
       console.error('cleanup error', e);
     }
@@ -257,5 +260,44 @@ describe('Staff invitations', () => {
     const second = await createInvite({ email, role: 'NURSE' });
     expect((await api().get(`/api/invites/token/${tokenFromUrl(first.body.data.inviteUrl)}`)).status).toBe(404);
     expect((await api().get(`/api/invites/token/${tokenFromUrl(second.body.data.inviteUrl)}`)).status).toBe(200);
+  });
+
+  it('treats an email owned by a user at another clinic as taken: invite, resend and accept return 409, never a 500', async () => {
+    const org = await prisma.organisation.create({ data: { name: `Other Clinic ${runId}`, slug: `other-${runId}` } });
+    createdOrgIds.push(org.id);
+    const otherClinicUser = (email: string) =>
+      runWithTenant(org.id, () =>
+        prisma.user.create({ data: { email, password: 'not-a-login', firstName: 'Other', lastName: 'Clinic', role: 'ADMIN' }, select: { id: true } })
+      );
+    const body = { password: 'StrongPass1!', confirmPassword: 'StrongPass1!' };
+
+    // Inviting an address that already has an account at another clinic is refused up front.
+    const takenEmail = inviteEmail('takenelsewhere');
+    const taken = await otherClinicUser(takenEmail);
+    createdUserIds.push(taken.id);
+    const blocked = await createInvite({ email: takenEmail, role: 'DOCTOR' });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.message).toMatch(/already exists/i);
+
+    // Invite created first, then the same person signs up at another clinic: accepting must not crash.
+    const lateEmail = inviteEmail('signeduplate');
+    const invite = await createInvite({ email: lateEmail, role: 'NURSE' });
+    expect(invite.status).toBe(201);
+    const token = tokenFromUrl(invite.body.data.inviteUrl);
+    const late = await otherClinicUser(lateEmail);
+    createdUserIds.push(late.id);
+
+    const resent = await api().post(`/api/invites/${invite.body.data.invite.id}/resend`).set('Authorization', `Bearer ${adminToken}`);
+    expect(resent.status).toBe(409);
+
+    const accepted = await api().post('/api/invites/accept').send({ token, ...body });
+    expect(accepted.status).toBe(409);
+    expect(accepted.body.message).toMatch(/already exists/i);
+
+    // The invite is untouched and no second account was created in the inviting clinic.
+    const stored = await prisma.invite.findUniqueOrThrow({ where: { id: invite.body.data.invite.id } });
+    expect(stored.status).toBe('PENDING');
+    expect(await prisma.user.count({ where: { email: lateEmail, organisationId: org.id } })).toBe(1);
+    expect(await prisma.user.count({ where: { email: lateEmail, organisationId: 'org_default' } })).toBe(0);
   });
 });

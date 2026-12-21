@@ -15,6 +15,7 @@ import {
 } from '../utils/clinical';
 import { nextPatientId } from '../utils/patientId';
 import { resolvePatientAccess } from '../utils/access';
+import { findAccountByEmail, isUniqueViolation } from '../utils/accountLookup';
 
 const router = Router();
 router.use(authenticate);
@@ -242,7 +243,7 @@ router.post('/patients', reception, async (req: Request, res: Response, next: Ne
       throw new ApiError(400, 'Invalid email address.');
     }
     const email = emailInput || `walkin-${randomBytes(6).toString('hex')}@patients.local`;
-    const existing = await prisma.user.findUnique({ where: { email } });
+    const existing = await findAccountByEmail(email);
     if (existing) throw new ApiError(409, 'An account with this email address already exists.');
 
     const pick = (v: unknown, max = 120) => (v === undefined || v === null || String(v).trim() === '' ? null : String(v).trim().slice(0, max));
@@ -310,6 +311,9 @@ router.post('/patients', reception, async (req: Request, res: Response, next: Ne
         include: visitIncludeFor(req.user!.role),
       });
       return { patient: created, visit: createdVisit };
+    }).catch((error: unknown) => {
+      if (isUniqueViolation(error)) throw new ApiError(409, 'An account with this email address already exists.');
+      throw error;
     });
 
     await logActivity(req.user!.userId, 'PATIENT_REGISTERED', 'users', patient.id, { visitId: visit.id, hmoProvider }, req);
