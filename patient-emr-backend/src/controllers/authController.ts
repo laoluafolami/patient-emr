@@ -9,6 +9,7 @@ import { sendEmail, emailTemplates } from '../utils/email';
 import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
 import { loadSettings, LOCKOUT_MINUTES } from '../utils/settings';
+import { isPlatformRole, organisationAccessError } from '../utils/subscription';
 
 // Devices that can be signed in to one account at the same time.
 const MAX_SESSIONS = 5;
@@ -50,7 +51,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       throw new ApiError(403, 'Your account has been suspended. Please contact your administrator.');
     }
 
-    const { maxLoginAttempts, sessionTimeout } = await loadSettings();
+    const { maxLoginAttempts, sessionTimeout } = await loadSettings(user.organisationId);
 
     // Lockout window after too many failed attempts (admins configure maxLoginAttempts).
     if (user.lockedUntil && user.lockedUntil > new Date()) {
@@ -130,6 +131,24 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       }
     }
 
+    // The clinic's subscription state gates sign-in as well as every request: a suspended
+    // clinic, a lapsed trial or an overdue payment cannot open a new session.
+    const ORGANISATION_BRAND = { id: true, name: true, displayName: true, logoUrl: true, primaryColor: true, slug: true, currency: true, status: true } as const;
+    const organisation = await prisma.organisation.findUnique({
+      where: { id: user.organisationId },
+      select: {
+        ...ORGANISATION_BRAND,
+        trialEndsAt: true,
+        graceEndsAt: true,
+        isActive: true,
+        subscriptions: { orderBy: { createdAt: 'desc' }, take: 1, select: { periodEnd: true } },
+      },
+    });
+    if (!isPlatformRole(user.role)) {
+      const blocked = organisation ? organisationAccessError({ ...organisation, subscriptionEndsAt: organisation.subscriptions[0]?.periodEnd ?? null }) : 'Clinic account not found.';
+      if (blocked) throw new ApiError(403, blocked, { code: 'ORG_BLOCKED' });
+    }
+
     // Sessions are per device: a new sign-in does not kick out other active devices, so the
     // user can review and revoke them from Security. Expired rows are cleaned up here, and
     // only the MAX_SESSIONS most recent devices are kept.
@@ -190,6 +209,18 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
           role: user.role,
           status: user.status,
         },
+        organisation: organisation
+          ? {
+              id: organisation.id,
+              name: organisation.name,
+              displayName: organisation.displayName,
+              logoUrl: organisation.logoUrl,
+              primaryColor: organisation.primaryColor,
+              slug: organisation.slug,
+              currency: organisation.currency,
+              status: organisation.status,
+            }
+          : null,
       },
     });
   } catch (error) {
@@ -381,6 +412,7 @@ export const getMe = async (req: Request, res: Response, next: NextFunction): Pr
         dateOfBirth: true,
         createdAt: true,
         mfaEnabled: true,
+        organisationId: true,
         patientProfile: { select: { patientId: true } },
         doctorProfile: { select: { doctorId: true, specialization: true, department: true } },
         nurseProfile: { select: { nurseId: true, department: true } },
@@ -391,7 +423,13 @@ export const getMe = async (req: Request, res: Response, next: NextFunction): Pr
       throw new ApiError(404, 'User not found.');
     }
 
-    res.status(200).json({ success: true, data: { user } });
+    const organisation = await prisma.organisation.findUnique({
+      where: { id: user.organisationId },
+      select: { id: true, name: true, displayName: true, logoUrl: true, primaryColor: true, slug: true, currency: true, status: true },
+    });
+    const { organisationId: _organisationId, ...profile } = user;
+
+    res.status(200).json({ success: true, data: { user: { ...profile, organisation } } });
   } catch (error) {
     next(error);
   }

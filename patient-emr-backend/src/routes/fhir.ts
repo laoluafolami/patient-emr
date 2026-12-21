@@ -4,6 +4,7 @@ import { authenticate, authorize } from '../middleware/auth';
 import { UserRole } from '@prisma/client';
 import { ApiError } from '../middleware/errorHandler';
 import { assertPatientAccess, carePatientIds } from '../utils/access';
+import { requireFeature } from '../utils/subscription';
 
 /**
  * Read-only FHIR R4 facade over the clinical record (Patient, Encounter, Observation,
@@ -14,6 +15,7 @@ import { assertPatientAccess, carePatientIds } from '../utils/access';
 const router = Router();
 router.use(authenticate);
 router.use(authorize(UserRole.ADMIN, UserRole.DOCTOR, UserRole.NURSE));
+router.use(requireFeature('fhir'));
 router.use((_req, res, next) => {
   res.type('application/fhir+json; charset=utf-8');
   next();

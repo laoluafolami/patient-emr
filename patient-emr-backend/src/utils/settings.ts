@@ -1,4 +1,5 @@
 import prisma from '../lib/prisma';
+import { DEFAULT_ORGANISATION_ID, getTenantOrganisationId } from '../lib/tenant';
 
 /**
  * Admin-configurable settings that are actually enforced by the backend.
@@ -50,8 +51,16 @@ export const validateSetting = (key: SettingKey, value: unknown): SettingValue =
   return Math.round(value);
 };
 
-export const loadSettings = async (): Promise<AppSettings> => {
-  const rows = await prisma.systemSetting.findMany({ where: { key: { in: Object.keys(DEFAULT_SETTINGS) } } });
+/**
+ * Settings are per clinic. The organisation is the explicit argument when given (login,
+ * before a tenant context exists), else the current request's organisation, else the
+ * original clinic that owns the legacy rows.
+ */
+export const loadSettings = async (organisationId?: string): Promise<AppSettings> => {
+  const orgId = organisationId ?? getTenantOrganisationId() ?? DEFAULT_ORGANISATION_ID;
+  const rows = await prisma.systemSetting.findMany({
+    where: { organisationId: orgId, key: { in: Object.keys(DEFAULT_SETTINGS) } },
+  });
   const settings: Record<string, SettingValue> = { ...DEFAULT_SETTINGS };
   for (const row of rows) {
     try {

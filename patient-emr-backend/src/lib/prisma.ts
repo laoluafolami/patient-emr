@@ -1,8 +1,8 @@
 import { Prisma, PrismaClient } from '@prisma/client';
-import { currentOrganisationId, getTenantOrganisationId } from './tenant';
+import { currentOrganisationId, getTenantOrganisationId, isTenantBypassed } from './tenant';
 
 /**
- * Models that belong to one clinic. Session, MfaRecoveryCode and SystemSetting are global.
+ * Models that belong to one clinic. Session and MfaRecoveryCode are global.
  * Keep this list in sync with the models that have an organisationId in prisma/schema.prisma.
  */
 export const TENANT_MODELS = new Set<string>([
@@ -33,6 +33,9 @@ export const TENANT_MODELS = new Set<string>([
   'StockBatch',
   'PrescriptionDispense',
   'DispenseItem',
+  'SystemSetting',
+  'Subscription',
+  'SubscriptionPayment',
 ]);
 
 /** relation field name -> target model, taken from the Prisma schema at runtime. */
@@ -150,6 +153,8 @@ const TENANT_OPERATIONS = new Set([
  */
 function scopeArgs(model: string, operation: string, originalArgs: unknown): Record<string, any> {
   const args: Record<string, any> = isObject(originalArgs) ? { ...originalArgs } : {};
+  // Platform console: unscoped by design (walled off in src/routes/platform.ts).
+  if (isTenantBypassed()) return args;
   const orgId = getTenantOrganisationId();
   const writeOrg = orgId ?? currentOrganisationId();
 

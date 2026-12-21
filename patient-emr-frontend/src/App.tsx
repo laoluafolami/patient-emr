@@ -27,6 +27,7 @@ import { LabPortal } from './pages/lab/LabPortal';
 import { AdminPortal } from './pages/admin/AdminPortal';
 import { AccountsPortal } from './pages/accounts/AccountsPortal';
 import { PharmacyPortal } from './pages/pharmacy/PharmacyPortal';
+import { PlatformPortal } from './pages/platform/PlatformPortal';
 
 function App() {
   return (
@@ -131,6 +132,16 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['ADMIN']}>
                   <AdminPortal />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* SaaS platform console (owner & support staff) */}
+            <Route
+              path="/platform/*"
+              element={
+                <ProtectedRoute allowedRoles={['PLATFORM_OWNER', 'PLATFORM_SUPPORT']}>
+                  <PlatformPortal />
                 </ProtectedRoute>
               }
             />

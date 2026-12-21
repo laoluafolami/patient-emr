@@ -75,9 +75,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { mfaRequired: true, challengeToken: response.data.challengeToken };
     }
     const { token, user: userData, expiresAt, lastLogin } = response.data;
+    const signedIn = response.data.organisation ? { ...userData, organisation: response.data.organisation } : userData;
 
     localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(USER_KEY, JSON.stringify(userData));
+    localStorage.setItem(USER_KEY, JSON.stringify(signedIn));
     // Remember which device signed in previously so the portal can show the "last sign-in" notice once.
     try {
       sessionStorage.setItem(SESSION_EXPIRES_KEY, expiresAt);
@@ -87,7 +88,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // Session storage unavailable — the notice and countdown simply do not persist across reloads.
     }
-    setUser(userData);
+    setUser(signedIn);
     return { mfaRequired: false };
   }, []);
 

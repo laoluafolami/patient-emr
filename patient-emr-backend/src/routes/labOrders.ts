@@ -13,9 +13,11 @@ import { requireDoctorProfile, requireString } from '../utils/clinical';
 import { removeUploadedFile, resolveLabFilePath, uploadLabFile } from '../lib/labUploads';
 import { carePatientProfileIds, resolvePatientAccess } from '../utils/access';
 import { notifyLabOrderCreated, notifyLabResultReady, notifyLabResultReviewed } from '../utils/notifications';
+import { requireFeature } from '../utils/subscription';
 
 const router = Router();
 router.use(authenticate);
+router.use(requireFeature('lab'));
 
 const orderInclude = {
   patientProfile: {

@@ -33,6 +33,9 @@ import organisationRoutes from './routes/organisation';
 import billingRoutes from './routes/billing';
 import billingWebhookRoutes from './routes/billingWebhook';
 import fhirRoutes from './routes/fhir';
+import publicRoutes from './routes/public';
+import subscriptionRoutes from './routes/subscription';
+import platformRoutes from './routes/platform';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
@@ -94,6 +97,7 @@ app.get('/health', (_req: Request, res: Response) => {
 // ============================================================================
 
 app.use(metricsMiddleware);
+app.use('/api/public', publicRoutes); // pricing, branding, self-serve signup — no session
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
@@ -119,6 +123,8 @@ app.use('/api/organisation', organisationRoutes);
 app.use('/api/billing/paystack', billingWebhookRoutes); // signed webhook, no user session
 app.use('/api/billing', billingRoutes);
 app.use('/api/fhir', fhirRoutes);
+app.use('/api/subscription', subscriptionRoutes); // clinic admin: plan, usage, card checkout, retention
+app.use('/api/platform', platformRoutes); // platform owner & support console
 
 // ============================================================================
 // ERROR HANDLING

@@ -6,9 +6,11 @@ import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { DRUG_FORMS, MAX_PRICE_KOBO, pharmacyPaymentGate } from '../utils/pharmacy';
 import { notifyMedicationDispensed } from '../utils/notifications';
+import { requireFeature } from '../utils/subscription';
 
 const router = Router();
 router.use(authenticate);
+router.use(requireFeature('pharmacy'));
 
 const pharmacyStaff = authorize('PHARMACIST', 'ADMIN');
 const WAT_OFFSET_MS = 3_600_000;

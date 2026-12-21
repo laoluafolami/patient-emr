@@ -8,6 +8,7 @@ import { validateEmail, validatePassword, validateName, sanitizeString } from '.
 import { sendEmail, emailTemplates } from '../utils/email';
 import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
+import { assertWithinPlanLimit } from '../utils/subscription';
 
 const INVITE_TTL_HOURS = 72;
 
@@ -105,6 +106,9 @@ export const createInvite = async (req: Request, res: Response, next: NextFuncti
     }
 
     const normalizedEmail = email.trim().toLowerCase();
+
+    // Inviting someone takes a seat: enforce the plan's doctor/staff limits up front.
+    await assertWithinPlanLimit(req.user!.organisationId, normalizedRole === 'DOCTOR' ? 'DOCTOR' : 'STAFF');
 
     const existingUser = await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } });
     if (existingUser) {

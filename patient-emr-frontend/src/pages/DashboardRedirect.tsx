@@ -25,6 +25,8 @@ export const DashboardRedirect: React.FC = () => {
         case 'LAB_TECHNICIAN': navigate('/lab/bench', { replace: true }); break;
         case 'ACCOUNTS': navigate('/accounts/billing', { replace: true }); break;
         case 'PHARMACIST': navigate('/pharmacy/queue', { replace: true }); break;
+        case 'PLATFORM_OWNER':
+        case 'PLATFORM_SUPPORT': navigate('/platform', { replace: true }); break;
         default: navigate('/login', { replace: true });
       }
     }

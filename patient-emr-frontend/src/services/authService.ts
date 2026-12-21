@@ -1,5 +1,16 @@
 import apiClient from './apiClient';
 
+export interface OrganisationBrand {
+  id: string;
+  name: string;
+  displayName: string | null;
+  logoUrl: string | null;
+  primaryColor: string;
+  slug: string;
+  currency?: string;
+  status?: string;
+}
+
 export interface LoginCredentials {
   email: string;
   password: string;
@@ -14,11 +25,12 @@ export interface AuthUserPayload {
   email: string;
   firstName: string;
   lastName: string;
-  role: 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN' | 'ACCOUNTS' | 'PHARMACIST';
+  role: Role;
   status: string;
   phone?: string;
   dateOfBirth?: string;
   mfaEnabled?: boolean;
+  organisation?: OrganisationBrand | null;
 }
 
 export interface LastLoginInfo {
@@ -34,6 +46,7 @@ export interface LoginSuccessData {
   expiresAt: string;
   lastLogin?: LastLoginInfo | null;
   user: AuthUserPayload;
+  organisation?: OrganisationBrand | null;
 }
 
 export interface ActiveSession {
@@ -60,16 +73,19 @@ export type LoginResponse = {
 export const isMfaChallenge = (data: LoginSuccessData | MfaChallengeData): data is MfaChallengeData =>
   (data as MfaChallengeData).mfaRequired === true;
 
+export type Role = 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN' | 'ACCOUNTS' | 'PHARMACIST' | 'PLATFORM_OWNER' | 'PLATFORM_SUPPORT';
+
 export interface User {
   id: string;
   email: string;
   firstName: string;
   lastName: string;
-  role: 'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN' | 'ACCOUNTS' | 'PHARMACIST';
+  role: Role;
   status: string;
   phone?: string;
   dateOfBirth?: string;
   mfaEnabled?: boolean;
+  organisation?: OrganisationBrand | null;
 }
 
 export interface MfaStatus {

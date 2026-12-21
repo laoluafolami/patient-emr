@@ -19,6 +19,8 @@ enum UserRole {
   LAB_TECHNICIAN
   ACCOUNTS // accounts/finance officer: owns billing, payments and HMO claims
   PHARMACIST // dispensary: verifies prescriptions, dispenses medication, manages stock
+  PLATFORM_OWNER // SaaS platform owner: full access to the platform console
+  PLATFORM_SUPPORT // SaaS support staff: limited read + trial/suspension controls in the platform console
 }
 
 enum UserStatus {
@@ -611,14 +613,16 @@ model ActivityLog {
 }
 
 model SystemSetting {
-  id          String   @id @default(cuid())
-  key         String   @unique
-  value       String
-  description String?
-  updatedBy   String?
-  updatedAt   DateTime @updatedAt
-  createdAt   DateTime @default(now())
+  id             String   @id @default(cuid())
+  organisationId String   @default("org_default")
+  key            String
+  value          String
+  description    String?
+  updatedBy      String?
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
 
+  @@unique([organisationId, key])
   @@map("system_settings")
 }
 
@@ -752,16 +756,176 @@ model Invite {
   @@map("invites")
 }
 
+enum OrganisationStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  CANCELLED
+}
+
+enum BillingCycle {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  CANCELLED
+}
+
+enum PlatformPaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
 model Organisation {
-  id        String   @id @default(cuid())
-  name      String
-  slug      String   @unique
-  plan      String   @default("STARTER")
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                String             @id @default(cuid())
+  name              String
+  slug              String             @unique
+  displayName       String? // white-label name shown in the UI; falls back to name
+  logoUrl           String?
+  primaryColor      String             @default("#3A7BC8")
+  supportEmail      String?
+  billingEmail      String?
+  currency          String             @default("NGN") // preferred display currency: NGN | USD
+  plan              String             @default("STARTER") // Plan.code
+  status            OrganisationStatus @default(ACTIVE)
+  trialEndsAt       DateTime?
+  graceEndsAt       DateTime? // when a PAST_DUE clinic loses access
+  dataRetentionDays Int                @default(90)
+  customDomain      String?            @unique
+  isActive          Boolean            @default(true)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  subscriptions Subscription[]
+  payments      SubscriptionPayment[]
 
   @@map("organisations")
+}
+
+model Plan {
+  id                String   @id @default(cuid())
+  code              String   @unique
+  name              String
+  tagline           String?
+  description       String?
+  monthlyPriceNgn   Int      @default(0) // kobo
+  yearlyPriceNgn    Int      @default(0)
+  monthlyPriceUsd   Int      @default(0) // cents
+  yearlyPriceUsd    Int      @default(0)
+  maxDoctors        Int? // null = unlimited
+  maxStaff          Int?
+  maxPatients       Int?
+  features          String[] @default([])
+  paystackPlanNgn   String? // Paystack plan code for NGN subscriptions
+  paystackPlanUsd   String? // Paystack plan code for USD subscriptions
+  isActive          Boolean  @default(true)
+  isPublic          Boolean  @default(true) // shown on the public pricing page
+  sortOrder         Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@map("plans")
+}
+
+model Subscription {
+  id                       String             @id @default(cuid())
+  organisationId           String             @default("org_default")
+  planCode                 String
+  cycle                    BillingCycle       @default(MONTHLY)
+  status                   SubscriptionStatus @default(TRIALING)
+  currency                 String             @default("NGN")
+  amount                   Int                @default(0) // minor units charged each period
+  periodStart              DateTime           @default(now())
+  periodEnd                DateTime
+  trialEndsAt              DateTime?
+  cancelAtPeriodEnd        Boolean            @default(false)
+  cancelledAt              DateTime?
+  paystackSubscriptionCode String? // Paystack subscription code for recurring billing
+  paystackEmailToken       String?
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+
+  organisation Organisation          @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  payments     SubscriptionPayment[]
+
+  @@index([organisationId])
+  @@index([status])
+  @@map("subscriptions")
+}
+
+model SubscriptionPayment {
+  id             String                @id @default(cuid())
+  organisationId String                @default("org_default")
+  subscriptionId String?
+  reference      String                @unique
+  amount         Int // minor units
+  currency       String                @default("NGN")
+  status         PlatformPaymentStatus @default(PENDING)
+  channel        String? // card | manual | ...
+  provider       String                @default("PAYSTACK") // PAYSTACK | MANUAL
+  receiptNumber  String?               @unique
+  periodStart    DateTime?
+  periodEnd      DateTime?
+  paidAt         DateTime?
+  notes              String?
+  authorizationCode  String? // Paystack reusable card token, for automatic renewal charges
+  paidEmail          String?
+  createdAt          DateTime              @default(now())
+
+  organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([organisationId])
+  @@index([status])
+  @@map("subscription_payments")
+}
+
+model PlatformSetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  description String?
+  updatedBy   String?
+  updatedAt   DateTime @updatedAt
+
+  @@map("platform_settings")
+}
+
+model PlatformAuditLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  actorEmail String
+  actorRole  String
+  action     String
+  targetType String
+  targetId   String?
+  metadata   Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([targetType, targetId])
+  @@map("platform_audit_logs")
+}
+
+model PlatformWebhookEvent {
+  id          String    @id @default(cuid())
+  provider    String    @default("PAYSTACK")
+  eventId     String    @unique
+  eventType   String
+  status      String    @default("RECEIVED") // RECEIVED | PROCESSED | IGNORED | FAILED
+  error       String?
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@map("platform_webhook_events")
 }
 
 enum InvoiceStatus {

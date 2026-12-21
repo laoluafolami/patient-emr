@@ -5,9 +5,11 @@ import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { resolvePatientUser, requireDoctorProfile, parseOptionalDate, requireString } from '../utils/clinical';
 import { assertPatientAccess, carePatientProfileIds } from '../utils/access';
+import { requireFeature } from '../utils/subscription';
 
 const router = Router();
 router.use(authenticate);
+router.use(requireFeature('lab'));
 
 const labInclude = {
   patientProfile: {

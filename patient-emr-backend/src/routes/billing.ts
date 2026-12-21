@@ -6,6 +6,7 @@ import { logActivity } from '../middleware/activityLogger';
 import { ApiError } from '../middleware/errorHandler';
 import { currentOrganisationId } from '../lib/tenant';
 import { loadSettings } from '../utils/settings';
+import { requireFeature } from '../utils/subscription';
 
 /**
  * Billing for Nigerian clinics. Every amount is an integer number of kobo
@@ -544,7 +545,7 @@ router.post('/invoices/:id/void', ACCOUNTS_LEVEL, async (req: Request, res: Resp
 
 // ---------------------------------------------------------------- HMO claims
 
-router.get('/claims', ACCOUNTS_LEVEL, async (req: Request, res: Response, next: NextFunction) => {
+router.get('/claims', requireFeature('hmoClaims'), ACCOUNTS_LEVEL, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { limit, offset } = parsePagination(req.query);
     const status = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : '';
@@ -565,7 +566,7 @@ router.get('/claims', ACCOUNTS_LEVEL, async (req: Request, res: Response, next: 
   }
 });
 
-router.post('/invoices/:id/claim', ACCOUNTS_LEVEL, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/invoices/:id/claim', requireFeature('hmoClaims'), ACCOUNTS_LEVEL, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const action = typeof req.body?.action === 'string' ? req.body.action.toLowerCase() : '';
     const invoice = await prisma.$transaction(async (tx) => {
@@ -630,7 +631,7 @@ router.post('/invoices/:id/claim', ACCOUNTS_LEVEL, async (req: Request, res: Res
 });
 
 /** HMO pays the approved portion of a claim; any shortfall stays the patient's balance. */
-router.post('/invoices/:id/claim/settle', ACCOUNTS_LEVEL, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/invoices/:id/claim/settle', requireFeature('hmoClaims'), ACCOUNTS_LEVEL, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const invoiceBefore = await prisma.invoice.findUnique({ where: { id: req.params.id } });
     if (!invoiceBefore) throw new ApiError(404, 'Invoice not found.');

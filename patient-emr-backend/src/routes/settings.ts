@@ -52,9 +52,15 @@ router.put('/', async (req: Request, res: Response, next: NextFunction) => {
     await prisma.$transaction(
       updates.map(({ key, value }) =>
         prisma.systemSetting.upsert({
-          where: { key },
+          where: { organisationId_key: { organisationId: req.user!.organisationId, key } },
           update: { value: JSON.stringify(value), updatedBy: req.user!.userId },
-          create: { key, value: JSON.stringify(value), updatedBy: req.user!.userId, description: `Setting ${key}` },
+          create: {
+            organisationId: req.user!.organisationId,
+            key,
+            value: JSON.stringify(value),
+            updatedBy: req.user!.userId,
+            description: `Setting ${key}`,
+          },
         })
       )
     );

@@ -52,6 +52,8 @@ export const LoginPage: React.FC = () => {
       case 'LAB_TECHNICIAN': navigate('/lab/bench'); break;
       case 'ACCOUNTS': navigate('/accounts/billing'); break;
       case 'PHARMACIST': navigate('/pharmacy/queue'); break;
+      case 'PLATFORM_OWNER':
+      case 'PLATFORM_SUPPORT': navigate('/platform'); break;
       default: navigate('/dashboard');
     }
   };

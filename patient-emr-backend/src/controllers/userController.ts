@@ -8,6 +8,7 @@ import { sendEmail, emailTemplates } from '../utils/email';
 import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
 import { nextPatientId } from '../utils/patientId';
+import { assertWithinPlanLimit } from '../utils/subscription';
 
 /**
  * POST /api/users
@@ -51,8 +52,12 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
     const tempPassword = generateSecureToken().substring(0, 12) + 'A1!';
     const hashedPassword = await bcrypt.hash(tempPassword, 12);
 
-    // Create user with role-specific profile
+    // Seat and patient limits come from the clinic's subscription plan.
     const normalizedRole = role.toUpperCase() as PrismaUserRole;
+    await assertWithinPlanLimit(
+      req.user!.organisationId,
+      normalizedRole === PrismaUserRole.PATIENT ? 'PATIENT' : normalizedRole === PrismaUserRole.DOCTOR ? 'DOCTOR' : 'STAFF'
+    );
     const patientChartId = normalizedRole === PrismaUserRole.PATIENT ? await nextPatientId() : null;
 
     const user = await prisma.user.create({

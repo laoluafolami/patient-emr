@@ -4,6 +4,7 @@ import { runWithTenant } from '../lib/tenant';
 import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
 import { recordPayment } from './billing';
+import { handlePlatformWebhook } from '../utils/platformWebhook';
 
 /**
  * Paystack webhook. Mounted before the authenticated billing router.
@@ -29,6 +30,13 @@ router.post('/webhook', async (req: Request, res: Response, next: NextFunction) 
     if (!valid) throw new ApiError(401, 'Invalid webhook signature.');
 
     const event = req.body ?? {};
+    // One Paystack account carries every event, so platform subscription charges are routed
+    // here first and acknowledged the same way.
+    const platform = await handlePlatformWebhook(event);
+    if (platform.handled) {
+      res.json({ success: true, platform });
+      return;
+    }
     // Always acknowledge valid events we do not act on, so Paystack stops retrying.
     if (event.event !== 'charge.success') {
       res.json({ success: true, ignored: true });

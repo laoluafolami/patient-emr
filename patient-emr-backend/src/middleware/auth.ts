@@ -5,6 +5,7 @@ import prisma from '../lib/prisma';
 import { ApiError } from './errorHandler';
 import { loadSettings } from '../utils/settings';
 import { runWithTenant } from '../lib/tenant';
+import { isPlatformRole, organisationAccessError } from '../utils/subscription';
 
 // Extend Express Request to include user
 declare global {
@@ -72,6 +73,17 @@ export const authenticate = async (
       throw new ApiError(403, 'Your account has been deactivated. Please contact your administrator.');
     }
 
+    // A suspended, cancelled or trial-expired clinic loses access immediately, even for
+    // sessions that were opened before the change. Platform staff are exempt.
+    if (!isPlatformRole(session.user.role)) {
+      const organisation = await prisma.organisation.findUnique({
+        where: { id: session.user.organisationId },
+        select: { status: true, trialEndsAt: true, graceEndsAt: true, isActive: true, subscriptions: { orderBy: { createdAt: 'desc' }, take: 1, select: { periodEnd: true } } },
+      });
+      const blocked = organisation ? organisationAccessError({ ...organisation, subscriptionEndsAt: organisation.subscriptions[0]?.periodEnd ?? null }) : 'Clinic account not found.';
+      if (blocked) throw new ApiError(403, blocked, { code: 'ORG_BLOCKED' });
+    }
+
     // Sliding expiry: the session lifetime comes from the admin setting, and a request made
     // after half of it has elapsed pushes the expiry back out to a full window. An idle
     // session still expires on schedule; an active one is not cut off mid-consultation.
@@ -80,7 +92,7 @@ export const authenticate = async (
     const isBackground = req.headers['x-background'] === '1';
     let expiresAt = session.expiresAt;
     const staleActivity = !isBackground && now.getTime() - session.lastActiveAt.getTime() > ACTIVITY_TOUCH_MS;
-    const { sessionTimeout } = await loadSettings();
+    const { sessionTimeout } = await loadSettings(session.user.organisationId);
     const timeoutMs = sessionTimeout * 60 * 1000;
     const shouldRenew = !isBackground && expiresAt.getTime() - now.getTime() < timeoutMs / 2;
     if (shouldRenew || staleActivity) {
