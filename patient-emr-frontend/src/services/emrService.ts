@@ -725,6 +725,8 @@ export interface StaffInvite {
 export interface InviteLinkResponse {
   invite: StaffInvite;
   inviteUrl: string;
+  /** Dev only: inbox preview of the email (Ethereal test inbox); null when real SMTP is used. */
+  emailPreviewUrl?: string | null;
   expiresInHours: number;
 }
 

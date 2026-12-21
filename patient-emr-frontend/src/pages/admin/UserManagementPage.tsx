@@ -851,6 +851,16 @@ export const UserManagementPage: React.FC = () => {
                     Open link ↗
                   </a>
                 </div>
+                {inviteResult.emailPreviewUrl && (
+                  <a
+                    href={inviteResult.emailPreviewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 block text-center text-[11px] font-semibold text-orange-700 dark:text-orange-300 underline underline-offset-2 hover:text-orange-800"
+                  >
+                    ✉️ Dev mode: view the email in the test inbox ↗
+                  </a>
+                )}
               </div>
               <div className="border-t border-orange-200 dark:border-orange-800/50" />
               <div className="flex items-center justify-between">

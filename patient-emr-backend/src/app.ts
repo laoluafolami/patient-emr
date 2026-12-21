@@ -40,6 +40,7 @@ import platformRoutes from './routes/platform';
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
 import { metricsMiddleware } from './middleware/metrics';
+import { publicAppUrl } from './utils/appUrl';
 
 // Initialize Express app
 const app: Express = express();
@@ -129,6 +130,14 @@ app.use('/api/platform', platformRoutes); // platform owner & support console
 // ============================================================================
 // ERROR HANDLING
 // ============================================================================
+
+// Invite and password-reset links belong to the web app. If one is opened on the API host
+// (e.g. an older link built from the API's port), send the visitor to the app with the query intact.
+app.get(['/accept-invite', '/reset-password'], (req: Request, res: Response) => {
+  const queryIndex = req.originalUrl.indexOf('?');
+  const search = queryIndex >= 0 ? req.originalUrl.slice(queryIndex) : '';
+  res.redirect(302, `${publicAppUrl(req)}${req.path}${search}`);
+});
 
 // 404 handler
 app.use((_req: Request, res: Response) => {

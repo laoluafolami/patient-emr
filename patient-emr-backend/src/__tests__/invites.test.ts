@@ -87,6 +87,19 @@ describe('Staff invitations', () => {
     }
   });
 
+  it('forwards an invite link opened on the API host to the web app, keeping the token', async () => {
+    const previous = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = 'https://app.medicore.health/';
+    try {
+      const res = await api().get('/accept-invite?token=abc123').set('Host', 'localhost:3001');
+      expect(res.status).toBe(302);
+      expect(res.headers.location).toBe('https://app.medicore.health/accept-invite?token=abc123');
+    } finally {
+      if (previous === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = previous;
+    }
+  });
+
   it("builds the invite link from the admin's X-App-Origin when the frontend declares it", async () => {
     const previous = process.env.FRONTEND_URL;
     process.env.FRONTEND_URL = 'http://localhost:3000';

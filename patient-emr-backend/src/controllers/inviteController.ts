@@ -68,11 +68,28 @@ const inviteEmailContent = (firstName: string, roleLabel: string, inviteUrl: str
   emailTemplates.staffInvite(firstName, roleLabel, inviteUrl, INVITE_TTL_HOURS);
 
 // Email delivery is best-effort: the admin always receives the link so it can be shared directly.
-const trySendInviteEmail = (to: string, firstName: string, roleLabel: string, inviteUrl: string): void => {
+// Resolves to the Ethereal preview URL when the message went to the dev test inbox, else null.
+const trySendInviteEmail = async (to: string, firstName: string, roleLabel: string, inviteUrl: string): Promise<string | null> => {
   const template = inviteEmailContent(firstName, roleLabel, inviteUrl);
-  sendEmail({ to, subject: template.subject, html: template.html, text: template.text }).catch((err) => {
+  try {
+    return await sendEmail({ to, subject: template.subject, html: template.html, text: template.text });
+  } catch (err) {
     console.error('Failed to send invite email:', err instanceof Error ? err.message : err);
-  });
+    return null;
+  }
+};
+
+/**
+ * In local development the email lands in the Ethereal test inbox, so wait for it and hand
+ * the admin a preview link. Real SMTP delivery stays off the request path.
+ */
+const deliverInviteEmail = async (to: string, firstName: string, roleLabel: string, inviteUrl: string): Promise<string | null> => {
+  const usesTestInbox = process.env.NODE_ENV !== 'production' && !process.env.SMTP_HOST;
+  if (process.env.NODE_ENV === 'development' && usesTestInbox) {
+    return trySendInviteEmail(to, firstName, roleLabel, inviteUrl);
+  }
+  void trySendInviteEmail(to, firstName, roleLabel, inviteUrl);
+  return null;
 };
 
 /**
@@ -137,7 +154,7 @@ export const createInvite = async (req: Request, res: Response, next: NextFuncti
     });
 
     const inviteUrl = inviteUrlFor(req, token);
-    trySendInviteEmail(invite.email, invite.firstName, ROLE_LABELS[invite.role as InvitableRole], inviteUrl);
+    const emailPreviewUrl = await deliverInviteEmail(invite.email, invite.firstName, ROLE_LABELS[invite.role as InvitableRole], inviteUrl);
 
     await logActivity(
       req.user?.userId,
@@ -154,6 +171,7 @@ export const createInvite = async (req: Request, res: Response, next: NextFuncti
       data: {
         invite: serializeInvite(invite),
         inviteUrl,
+        emailPreviewUrl,
         expiresInHours: INVITE_TTL_HOURS,
       },
     });
@@ -231,14 +249,14 @@ export const resendInvite = async (req: Request, res: Response, next: NextFuncti
     });
 
     const inviteUrl = inviteUrlFor(req, token);
-    trySendInviteEmail(invite.email, invite.firstName, ROLE_LABELS[invite.role as InvitableRole], inviteUrl);
+    const emailPreviewUrl = await deliverInviteEmail(invite.email, invite.firstName, ROLE_LABELS[invite.role as InvitableRole], inviteUrl);
 
     await logActivity(req.user?.userId, 'INVITE_RESENT', 'invites', invite.id, { invitedEmail: invite.email }, req);
 
     res.status(200).json({
       success: true,
       message: `A new invitation link was created for ${invite.email}. The previous link no longer works.`,
-      data: { invite: serializeInvite(invite), inviteUrl, expiresInHours: INVITE_TTL_HOURS },
+      data: { invite: serializeInvite(invite), inviteUrl, emailPreviewUrl, expiresInHours: INVITE_TTL_HOURS },
     });
   } catch (error) {
     next(error);

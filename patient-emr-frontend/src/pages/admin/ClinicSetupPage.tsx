@@ -356,6 +356,16 @@ const ClinicSetupPage: React.FC = () => {
                       <p className="flex-1 font-mono text-xs text-neutral-700 dark:text-neutral-200 break-all select-all bg-white dark:bg-neutral-800 border border-secondary-200 dark:border-secondary-800 rounded-lg px-2.5 py-2">{inviteResult.inviteUrl}</p>
                       <button type="button" onClick={() => copyLink(inviteResult.inviteUrl)} className="px-3 py-2 rounded-lg text-xs font-semibold text-white bg-secondary-600 hover:bg-secondary-700 whitespace-nowrap">Copy link</button>
                     </div>
+                    {inviteResult.emailPreviewUrl && (
+                      <a
+                        href={inviteResult.emailPreviewUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2 inline-block text-[11px] font-semibold text-secondary-700 dark:text-secondary-300 underline underline-offset-2 hover:text-secondary-800"
+                      >
+                        ✉️ Dev mode: view the email in the test inbox ↗
+                      </a>
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>

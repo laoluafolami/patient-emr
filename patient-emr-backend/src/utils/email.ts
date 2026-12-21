@@ -25,9 +25,10 @@ const createTransporter = async () => {
     });
   }
 
-  // Development: use Ethereal test account
+  // Development: one Ethereal test inbox reused for every email this server sends
   const testAccount = await nodemailer.createTestAccount();
-  const transporter = nodemailer.createTransport({
+  if (process.env.NODE_ENV !== 'test') console.log('📧 Dev email account:', testAccount.user);
+  return nodemailer.createTransport({
     host: 'smtp.ethereal.email',
     port: 587,
     secure: false,
@@ -36,17 +37,28 @@ const createTransporter = async () => {
       pass: testAccount.pass,
     },
   });
+};
 
-  console.log('📧 Dev email account:', testAccount.user);
-  return transporter;
+let transporterPromise: Promise<nodemailer.Transporter> | null = null;
+
+const getTransporter = (): Promise<nodemailer.Transporter> => {
+  if (!transporterPromise) {
+    transporterPromise = createTransporter().catch((error) => {
+      transporterPromise = null; // let the next send retry instead of caching the failure
+      throw error;
+    });
+  }
+  return transporterPromise;
 };
 
 /**
- * Send an email
+ * Send an email. Returns the inbox preview URL when the message was captured by the
+ * development test inbox (Ethereal), otherwise null. Best-effort: a failure is logged
+ * and swallowed in development, but throws in production.
  */
-export const sendEmail = async (options: EmailOptions): Promise<void> => {
+export const sendEmail = async (options: EmailOptions): Promise<string | null> => {
   try {
-    const transporter = await createTransporter();
+    const transporter = await getTransporter();
 
     const info = await transporter.sendMail({
       from: process.env.SMTP_FROM || '"Patient EMR System" <noreply@emr.health>',
@@ -56,15 +68,18 @@ export const sendEmail = async (options: EmailOptions): Promise<void> => {
       text: options.text,
     });
 
-    if (process.env.NODE_ENV !== 'production') {
-      console.log('📧 Email sent:', nodemailer.getTestMessageUrl(info));
+    const previewUrl = nodemailer.getTestMessageUrl(info) || null;
+    if (previewUrl && process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test') {
+      console.log('📧 Email preview:', previewUrl);
     }
+    return previewUrl;
   } catch (error) {
     console.error('Failed to send email:', error);
     // Don't throw — email failure shouldn't break the auth flow in dev
     if (process.env.NODE_ENV === 'production') {
       throw new Error('Failed to send email');
     }
+    return null;
   }
 };
 
