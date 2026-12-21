@@ -6,6 +6,7 @@ import PatientAuditFlyout from '../../components/PatientAuditFlyout';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import { useToast, ToastContainer } from '../../components/Toast';
+import { copyText } from '../../utils/clipboard';
 import {
   AnimatePresence,
   AnimatedNumber,
@@ -312,8 +313,12 @@ export const UserManagementPage: React.FC = () => {
     setInviteOpen(true);
   };
 
-  const copyInviteLink = (url: string) => {
-    navigator.clipboard?.writeText(url);
+  const copyInviteLink = async (url: string) => {
+    const ok = await copyText(url);
+    if (!ok) {
+      toast.error('Could not copy automatically — select the link and copy it manually.');
+      return;
+    }
     setCopiedInvite(true);
     setTimeout(() => setCopiedInvite(false), 2000);
   };

@@ -22,6 +22,7 @@ import {
   userService,
 } from '../../services/emrService';
 import { apiErrorMessage, formatDate, formatMoney, subscriptionService } from '../../services/saasService';
+import { copyText } from '../../utils/clipboard';
 
 interface SetupBundle {
   org: OrganisationInfo;
@@ -188,12 +189,8 @@ const ClinicSetupPage: React.FC = () => {
   };
 
   const copyLink = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      toast.success('Invite link copied.');
-    } catch {
-      toast.error('Could not copy automatically — select and copy the link manually.');
-    }
+    if (await copyText(url)) toast.success('Invite link copied.');
+    else toast.error('Could not copy automatically — select and copy the link manually.');
   };
 
   return (

@@ -37,6 +37,12 @@ apiClient.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    // Tells the API which origin the page is really served from, so links it builds
+    // (invite, password reset) point back at the app the user is looking at — not at
+    // a configured FRONTEND_URL that may be unreachable (workspace preview, dev proxy).
+    if (typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol)) {
+      config.headers['X-App-Origin'] = window.location.origin;
+    }
     // Background polls (queues, inbox, badges) from an unattended tab must not slide the
     // server-side session expiry, so an idle workstation still signs itself out.
     if (config.method === 'get' && Date.now() - lastUserInputAt > USER_IDLE_MS) {

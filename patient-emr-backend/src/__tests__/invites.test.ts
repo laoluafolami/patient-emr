@@ -87,6 +87,45 @@ describe('Staff invitations', () => {
     }
   });
 
+  it("builds the invite link from the admin's X-App-Origin when the frontend declares it", async () => {
+    const previous = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = 'http://localhost:3000';
+    try {
+      const res = await api()
+        .post('/api/invites')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('X-App-Origin', 'https://clinic-preview.example.test/')
+        .send({ email: inviteEmail('apporigin'), firstName: 'Grace', lastName: 'Hopper', role: 'NURSE' });
+      expect(res.status).toBe(201);
+      createdInviteIds.push(res.body.data.invite.id);
+      const url = new URL(res.body.data.inviteUrl);
+      expect(url.origin).toBe('https://clinic-preview.example.test');
+      expect(url.pathname).toBe('/accept-invite');
+      expect(url.searchParams.get('token')).toBeTruthy();
+    } finally {
+      if (previous === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = previous;
+    }
+  });
+
+  it('ignores a non-http X-App-Origin and falls back to FRONTEND_URL', async () => {
+    const previous = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = 'https://app.medicore.health';
+    try {
+      const res = await api()
+        .post('/api/invites')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('X-App-Origin', 'javascript:alert(1)')
+        .send({ email: inviteEmail('badapporigin'), firstName: 'Alan', lastName: 'Turing', role: 'NURSE' });
+      expect(res.status).toBe(201);
+      createdInviteIds.push(res.body.data.invite.id);
+      expect(new URL(res.body.data.inviteUrl).origin).toBe('https://app.medicore.health');
+    } finally {
+      if (previous === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = previous;
+    }
+  });
+
   it('creates an invite link without storing the raw token or exposing a password', async () => {
     const email = inviteEmail('create');
     const res = await createInvite({ email });

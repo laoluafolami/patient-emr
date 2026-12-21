@@ -1,5 +1,16 @@
 import { Request } from 'express';
 
+const normalizeOrigin = (value: unknown): string | null => {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+};
+
 const isOwnOrigin = (origin: string, req?: Request): boolean => {
   const host = req?.headers.host;
   if (!host) return false;
@@ -26,3 +37,18 @@ export const publicAppUrl = (req?: Request): string => {
 
   return 'http://localhost:3000';
 };
+
+/**
+ * Origin of the page the admin is actually using, declared by the frontend in X-App-Origin.
+ * FRONTEND_URL can be unreachable from where the app is being viewed (workspace preview,
+ * dev proxy, staging host), so links an admin opens or shares from their own tab are built
+ * from this first. Caller-controlled: never use it on public (unauthenticated) endpoints.
+ */
+export const browserAppOrigin = (req?: Request): string | null => {
+  const declared = normalizeOrigin(req?.headers['x-app-origin']);
+  if (!declared || isOwnOrigin(declared, req)) return null;
+  return declared;
+};
+
+/** Base URL for invite links: the admin's own app origin when declared, else publicAppUrl. */
+export const inviteAppUrl = (req?: Request): string => browserAppOrigin(req) || publicAppUrl(req);
