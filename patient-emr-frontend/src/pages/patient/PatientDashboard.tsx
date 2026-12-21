@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { StatCard } from '../../components/dashboard/StatCard';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
 import { AnimatedNumber, ErrorPanel, MotionCard, PageLoader, Reveal, motion, staggerContainer } from '../../components/motion';
-import { useApi } from '../../hooks/useApi';
+import { useLiveData } from '../../hooks/useLiveData';
 import {
   dashboardService,
   fullName,
@@ -40,12 +40,13 @@ const vitalTiles = (v?: VitalSign | null) => {
 export const PatientDashboard: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const { data, loading, error, reload } = useApi<PatientDashboardData>(() => dashboardService.get(), []);
+  // Poll so new results, appointments and prescriptions show up without a manual reload.
+  const { data, loading, error, refresh: reload } = useLiveData<PatientDashboardData>(() => dashboardService.get(), [], 15000);
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
   if (loading) return <PageLoader label="Loading your health overview…" />;
-  if (error || !data) return <ErrorPanel message={error || 'Dashboard unavailable.'} onRetry={reload} />;
+  if (error || !data) return <ErrorPanel message={error || 'Dashboard unavailable.'} onRetry={() => { void reload(false); }} />;
 
   const upcoming = data.upcomingAppointments || [];
   const todayCount = upcoming.filter((a) => new Date(a.scheduledAt).toDateString() === new Date().toDateString()).length;

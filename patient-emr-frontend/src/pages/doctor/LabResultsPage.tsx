@@ -14,6 +14,7 @@ import {
   staggerContainer,
 } from '../../components/motion';
 import { useApi } from '../../hooks/useApi';
+import { useLiveData } from '../../hooks/useLiveData';
 import {
   labService,
   patientService,
@@ -22,16 +23,12 @@ import {
   LabResult,
   UserBrief,
 } from '../../services/emrService';
+import { downloadLabReport } from '../../utils/labReport';
 
 interface LabRow {
   name: string;
   value: string;
   abnormal: boolean;
-}
-
-interface LabsBundle {
-  labs: LabResult[];
-  patients: UserBrief[];
 }
 
 interface DraftRow {
@@ -99,22 +96,25 @@ export const DoctorLabResultsPage: React.FC = () => {
   const [uploadNotes, setUploadNotes] = useState('');
   const [rows, setRows] = useState<DraftRow[]>([{ name: '', value: '', flag: 'normal' }]);
   const [uploading, setUploading] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-  const { data, loading, error, reload } = useApi<LabsBundle>(async () => {
-    const [labs, patients] = await Promise.all([labService.list(), patientService.list({ limit: 100 })]);
-    return { labs: labs || [], patients: patients || [] };
-  }, []);
+  // Poll so results entered on the lab bench appear without a manual page reload.
+  const { data: labResults, loading: labsLoading, error: labsError, lastUpdated, refresh: refreshLabs } = useLiveData<LabResult[]>(() => labService.list(), [], 12000);
+  const { data: patientList, loading: patientsLoading, error: patientsError, reload: reloadPatients } = useApi<UserBrief[]>(() => patientService.list({ limit: 100 }), []);
 
   const selected = useMemo(
-    () => (selectedId && data ? data.labs.find((l) => l.id === selectedId) || null : null),
-    [selectedId, data]
+    () => (selectedId && labResults ? labResults.find((l) => l.id === selectedId) || null : null),
+    [selectedId, labResults]
   );
 
-  if (loading) return <PageLoader label="Loading lab results…" />;
-  if (error || !data) return <ErrorPanel message={error || 'Lab results unavailable.'} onRetry={reload} />;
+  if (labsLoading || patientsLoading) return <PageLoader label="Loading lab results…" />;
+  const error = labsError || patientsError;
+  if (error || !labResults || !patientList) {
+    return <ErrorPanel message={error || 'Lab results unavailable.'} onRetry={() => { void refreshLabs(false); void reloadPatients(); }} />;
+  }
 
-  const labs = [...data.labs].sort((a, b) => new Date(b.testDate).getTime() - new Date(a.testDate).getTime());
-  const patients = data.patients;
+  const labs = [...labResults].sort((a, b) => new Date(b.testDate).getTime() - new Date(a.testDate).getTime());
+  const patients = patientList;
   const hasAbnormal = (l: LabResult) => parseRows(l.results).some((r) => r.abnormal);
   const pendingCount = labs.filter((l) => l.status !== 'REVIEWED').length;
   const abnormalCount = labs.filter(hasAbnormal).length;
@@ -139,7 +139,7 @@ export const DoctorLabResultsPage: React.FC = () => {
     try {
       await labService.update(selected.id, { notes });
       success('Clinical notes saved.');
-      await reload();
+      await refreshLabs(true);
     } catch (err) {
       toastError(apiMessage(err, 'Failed to save notes.'));
     } finally {
@@ -153,7 +153,7 @@ export const DoctorLabResultsPage: React.FC = () => {
     try {
       await labService.update(selected.id, { status: 'REVIEWED', notes });
       success(`Lab result "${selected.testName}" marked as reviewed.`);
-      await reload();
+      await refreshLabs(true);
     } catch (err) {
       toastError(apiMessage(err, 'Failed to mark result as reviewed.'));
     } finally {
@@ -197,11 +197,22 @@ export const DoctorLabResultsPage: React.FC = () => {
       success('Lab result uploaded.');
       resetUpload();
       setShowUpload(false);
-      await reload();
+      await refreshLabs(true);
     } catch (err) {
       toastError(apiMessage(err, 'Failed to upload lab result.'));
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleOpenReport = async (lab: LabResult) => {
+    setDownloadingId(lab.id);
+    try {
+      await downloadLabReport(lab.id, lab.attachmentName, lab.testName);
+    } catch (err) {
+      toastError(apiMessage(err, 'Could not open the attached report.'));
+    } finally {
+      setDownloadingId(null);
     }
   };
 
@@ -215,13 +226,19 @@ export const DoctorLabResultsPage: React.FC = () => {
             <h1 className="text-2xl font-bold font-headline text-neutral-900 dark:text-white">Lab Results</h1>
             <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">Review and manage patient lab results</p>
           </div>
-          <button
-            onClick={() => { resetUpload(); setShowUpload(true); }}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-purple-500 to-indigo-400 hover:from-purple-600 hover:to-indigo-500 shadow-elevation-2 transition-all hover:scale-[1.03]"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-            Upload Result
-          </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 bg-white dark:bg-neutral-900 border border-neutral-100 dark:border-neutral-800 px-3 py-1.5 rounded-full">
+              <motion.span className="w-2 h-2 rounded-full bg-secondary-500" animate={{ opacity: [1, 0.3, 1] }} transition={{ duration: 1.6, repeat: Infinity }} />
+              Live · {lastUpdated ? `updated ${lastUpdated.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}` : 'connecting…'}
+            </span>
+            <button
+              onClick={() => { resetUpload(); setShowUpload(true); }}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-purple-500 to-indigo-400 hover:from-purple-600 hover:to-indigo-500 shadow-elevation-2 transition-all hover:scale-[1.03]"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
+              Upload Result
+            </button>
+          </div>
         </div>
 
         {/* Filter tabs */}
@@ -275,6 +292,7 @@ export const DoctorLabResultsPage: React.FC = () => {
                             </div>
                             <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
                               {patientName(result)} · {fmtDate(result.testDate)}
+                              {result.attachmentName ? ' · 📎 Report attached' : ''}
                             </p>
                           </div>
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${st.color}`}>{st.label}</span>
@@ -337,9 +355,23 @@ export const DoctorLabResultsPage: React.FC = () => {
                     )}
 
                     {selected.fileUrl && (
-                      <a href={selected.fileUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-xs font-semibold text-purple-600 dark:text-purple-400 hover:underline">
-                        View attached file
-                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenReport(selected)}
+                        disabled={downloadingId === selected.id}
+                        className="w-full flex items-center gap-3 p-3 rounded-xl border border-purple-200 dark:border-purple-800/60 bg-purple-50 dark:bg-purple-950/20 hover:bg-purple-100 dark:hover:bg-purple-900/30 transition-colors text-left disabled:opacity-60"
+                      >
+                        <span className="w-9 h-9 rounded-xl bg-purple-100 dark:bg-purple-900/40 flex items-center justify-center text-lg flex-shrink-0">📎</span>
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-xs font-semibold text-purple-700 dark:text-purple-300 truncate">
+                            {selected.attachmentName || 'Attached lab report'}
+                          </span>
+                          <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">
+                            {downloadingId === selected.id ? 'Preparing report…' : 'Lab report attached — click to download'}
+                          </span>
+                        </span>
+                        <svg className="w-4 h-4 text-purple-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                      </button>
                     )}
 
                     {/* Doctor notes */}

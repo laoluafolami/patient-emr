@@ -14,7 +14,7 @@ import {
   motion,
   staggerContainer,
 } from '../../components/motion';
-import { useApi } from '../../hooks/useApi';
+import { useLiveData } from '../../hooks/useLiveData';
 import {
   dashboardService,
   labService,
@@ -87,7 +87,8 @@ export const DoctorDashboard: React.FC = () => {
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
 
-  const { data, loading, error, reload } = useApi<DashboardBundle>(async () => {
+  // Poll so newly released lab results appear for review without a manual reload.
+  const { data, loading, error, refresh: reload } = useLiveData<DashboardBundle>(async () => {
     const [dash, patients, labs] = await Promise.all([
       dashboardService.get(),
       patientService.list({ limit: 100 }),
@@ -98,7 +99,7 @@ export const DoctorDashboard: React.FC = () => {
       patients: patients || [],
       pendingLabs: (labs || []).filter((l) => l.status !== 'REVIEWED'),
     };
-  }, []);
+  }, [], 15000);
 
   const filteredPatients = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -114,7 +115,7 @@ export const DoctorDashboard: React.FC = () => {
   }, [data?.patients, searchQuery]);
 
   if (loading) return <PageLoader label="Loading your dashboard…" />;
-  if (error || !data) return <ErrorPanel message={error || 'Dashboard unavailable.'} onRetry={reload} />;
+  if (error || !data) return <ErrorPanel message={error || 'Dashboard unavailable.'} onRetry={() => { void reload(false); }} />;
 
   const { dash, pendingLabs } = data;
   const todayTotal = dash.todayAppointments.length;
