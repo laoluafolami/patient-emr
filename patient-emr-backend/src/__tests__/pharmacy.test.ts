@@ -227,7 +227,7 @@ describe('Pharmacy (formulary, stock, dispensing payment rule, HMO cover)', () =
     expect(row).toBeTruthy();
     const invoiceId = row.payment.invoiceId as string;
 
-    const pay = await api().post(`/api/billing/invoices/${invoiceId}/payments`).set(auth(frontDesk)).send({ amountKobo: 45000, method: 'CASH' });
+    const pay = await api().post(`/api/billing/invoices/${invoiceId}/payments`).set(auth(accounts)).send({ amountKobo: 45000, method: 'CASH' });
     expect(pay.status).toBe(201);
     expect(pay.body.data.invoice.status).toBe('PAID');
 
@@ -271,7 +271,7 @@ describe('Pharmacy (formulary, stock, dispensing payment rule, HMO cover)', () =
     expect(sent.status).toBe(201);
     const dispenseId = sent.body.data.dispense.id as string;
     const invoiceId = sent.body.data.dispense.invoiceId as string;
-    const pay = await api().post(`/api/billing/invoices/${invoiceId}/payments`).set(auth(frontDesk)).send({ amountKobo: 300000, method: 'CASH' });
+    const pay = await api().post(`/api/billing/invoices/${invoiceId}/payments`).set(auth(accounts)).send({ amountKobo: 300000, method: 'CASH' });
     expect(pay.status).toBe(201);
 
     const short = await api().post(`/api/pharmacy/dispenses/${dispenseId}/dispense`).set(auth(pharmacist)).send({});

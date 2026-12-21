@@ -11,12 +11,14 @@ export const DEFAULT_SETTINGS = {
   sessionTimeout: 60, // minutes a login session stays valid
   maxLoginAttempts: 5, // failed passwords before the account locks for LOCKOUT_MINUTES
   allowDoctorBillingView: false, // doctors cannot see invoices, payments or claims unless switched on
+  allowFrontDeskBillingView: false, // front desk cannot see invoices, payments or claims unless switched on
 } as const;
 
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;
 export type NumericSettingKey = { [K in SettingKey]: (typeof DEFAULT_SETTINGS)[K] extends number ? K : never }[SettingKey];
+export type BooleanSettingKey = Exclude<SettingKey, NumericSettingKey>;
 export type SettingValue = number | boolean;
-export type AppSettings = { [K in NumericSettingKey]: number } & { allowDoctorBillingView: boolean };
+export type AppSettings = { [K in NumericSettingKey]: number } & { [K in BooleanSettingKey]: boolean };
 
 const BOUNDS: Record<NumericSettingKey, [number, number]> = {
   appointmentDuration: [5, 240],

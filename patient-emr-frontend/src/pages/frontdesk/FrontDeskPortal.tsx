@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
+import { settingsService } from '../../services/emrService';
 import { DashboardLayout, NavItem } from '../../layouts/DashboardLayout';
 import { FrontDeskQueuePage } from './FrontDeskQueuePage';
 import { FrontDeskRegisterPage } from './FrontDeskRegisterPage';
@@ -44,16 +45,40 @@ const navItems: NavItem[] = [
   },
 ];
 
-export const FrontDeskPortal: React.FC = () => (
-  <DashboardLayout navItems={navItems} role="FRONT_DESK">
-    <Routes>
-      <Route path="queue" element={<FrontDeskQueuePage />} />
-      <Route path="register" element={<FrontDeskRegisterPage />} />
-      <Route path="billing" element={<FrontDeskBillingPage />} />
-      <Route path="profile" element={<ProfilePage />} />
-      <Route path="change-password" element={<ChangePasswordPage />} />
-      <Route path="security" element={<SecurityPage />} />
-      <Route path="*" element={<Navigate to="queue" replace />} />
-    </Routes>
-  </DashboardLayout>
-);
+export const FrontDeskPortal: React.FC = () => {
+  // Billing belongs to Accounts; front desk only sees it when an admin switches it on in Settings.
+  // null = still loading, so a deep link to /frontdesk/billing waits instead of bouncing to the queue.
+  const [billingEnabled, setBillingEnabled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    settingsService
+      .features()
+      .then((flags) => {
+        if (active) setBillingEnabled(flags.allowFrontDeskBillingView);
+      })
+      .catch(() => {
+        // Fail closed: keep billing hidden if the switch cannot be read.
+        if (active) setBillingEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const visibleNav = billingEnabled ? navItems : navItems.filter((item) => item.id !== 'billing');
+
+  return (
+    <DashboardLayout navItems={visibleNav} role="FRONT_DESK">
+      <Routes>
+        <Route path="queue" element={<FrontDeskQueuePage />} />
+        <Route path="register" element={<FrontDeskRegisterPage />} />
+        <Route path="billing" element={billingEnabled === null ? null : billingEnabled ? <FrontDeskBillingPage /> : <Navigate to="/frontdesk/queue" replace />} />
+        <Route path="profile" element={<ProfilePage />} />
+        <Route path="change-password" element={<ChangePasswordPage />} />
+        <Route path="security" element={<SecurityPage />} />
+        <Route path="*" element={<Navigate to="/frontdesk/queue" replace />} />
+      </Routes>
+    </DashboardLayout>
+  );
+};

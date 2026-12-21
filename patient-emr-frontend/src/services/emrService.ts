@@ -329,6 +329,12 @@ export interface SystemSettingValues {
   sessionTimeout: number;
   maxLoginAttempts: number;
   allowDoctorBillingView: boolean;
+  allowFrontDeskBillingView: boolean;
+}
+
+export interface FeatureFlags {
+  allowDoctorBillingView: boolean;
+  allowFrontDeskBillingView: boolean;
 }
 
 export interface SystemServiceStatus {
@@ -644,6 +650,8 @@ export const activityLogService = {
 
 export const settingsService = {
   get: async () => (await apiClient.get<{ success: boolean; data: { settings: SystemSettingValues } }>('/settings')).data.data.settings,
+  // Feature switches any signed-in user may read (used to shape role navigation).
+  features: async () => (await apiClient.get<{ success: boolean; data: FeatureFlags }>('/settings/features')).data.data,
   update: async (payload: Partial<SystemSettingValues>) =>
     (await apiClient.put<{ success: boolean; message: string; data: { settings: SystemSettingValues } }>('/settings', payload)).data,
 };

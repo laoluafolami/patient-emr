@@ -17,17 +17,23 @@ const router = Router();
 router.use(authenticate);
 
 const ACCOUNTS_LEVEL = authorize(UserRole.ADMIN, UserRole.ACCOUNTS);
-const BILLING_WRITE = authorize(UserRole.ADMIN, UserRole.ACCOUNTS, UserRole.FRONT_DESK);
-// Patients may read their own invoices and start a card payment for them; ownership is
-// enforced inside each handler below.
-const BILLING_PAY_LINK = authorize(UserRole.ADMIN, UserRole.ACCOUNTS, UserRole.FRONT_DESK, UserRole.PATIENT);
 
 /**
- * Billing is owned by the Accounts department. Front desk can still raise invoices and collect
- * payments; doctors are locked out unless an admin enables "Doctors can view billing" in Settings.
+ * Billing is owned by the Accounts department. Front desk and doctors are locked out unless an
+ * admin enables them under Settings → Billing Visibility. Front desk may then raise invoices and
+ * collect payments; accounts (and admin) can always do both.
  */
+const frontDeskBillingAllowed = async (): Promise<boolean> => {
+  try {
+    return (await loadSettings()).allowFrontDeskBillingView;
+  } catch {
+    return false;
+  }
+};
+
 const canReadBilling = async (role: UserRole): Promise<boolean> => {
-  if (role === UserRole.ADMIN || role === UserRole.ACCOUNTS || role === UserRole.FRONT_DESK) return true;
+  if (role === UserRole.ADMIN || role === UserRole.ACCOUNTS) return true;
+  if (role === UserRole.FRONT_DESK) return frontDeskBillingAllowed();
   if (role === UserRole.DOCTOR) {
     try {
       return (await loadSettings()).allowDoctorBillingView;
@@ -46,6 +52,22 @@ const BILLING_READ = async (req: Request, _res: Response, next: NextFunction): P
 // Same as BILLING_READ, plus patients (scoped to their own invoices inside each handler).
 const BILLING_READ_SELF = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
   if (req.user && (req.user.role === UserRole.PATIENT || (await canReadBilling(req.user.role)))) return next();
+  next(new ApiError(403, 'You do not have permission to access this resource.'));
+};
+
+// Raising invoices and recording payments: accounts always, front desk only when the setting is on.
+const BILLING_WRITE = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+  const role = req.user?.role;
+  if (role === UserRole.ADMIN || role === UserRole.ACCOUNTS) return next();
+  if (role === UserRole.FRONT_DESK && (await frontDeskBillingAllowed())) return next();
+  next(new ApiError(403, 'You do not have permission to access this resource.'));
+};
+
+// Paystack payment links: patients pay their own invoice; staff need billing access.
+const BILLING_PAY_LINK = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+  const role = req.user?.role;
+  if (role === UserRole.ADMIN || role === UserRole.ACCOUNTS || role === UserRole.PATIENT) return next();
+  if (role === UserRole.FRONT_DESK && (await frontDeskBillingAllowed())) return next();
   next(new ApiError(403, 'You do not have permission to access this resource.'));
 };
 

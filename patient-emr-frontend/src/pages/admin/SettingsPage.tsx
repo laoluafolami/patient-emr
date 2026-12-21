@@ -5,7 +5,7 @@ import { SystemMonitorData, SystemSettingValues, apiMessage, organisationService
 import { useToast, ToastContainer } from '../../components/Toast';
 import { AnimatePresence, ErrorPanel, motion, PageLoader, PageTransition, Reveal } from '../../components/motion';
 
-type NumericKey = Exclude<keyof SystemSettingValues, 'allowDoctorBillingView'>;
+type NumericKey = Exclude<keyof SystemSettingValues, 'allowDoctorBillingView' | 'allowFrontDeskBillingView'>;
 
 const FIELDS: Record<NumericKey, { label: string; hint: string; unit: string; min: number; max: number }> = {
   appointmentDuration: { label: 'Appointment Duration', hint: 'Default length of a booking and slot spacing', unit: 'min', min: 5, max: 240 },
@@ -182,6 +182,9 @@ export const SettingsPage: React.FC = () => {
   const setDoctorBilling = (value: boolean) =>
     setSettings((prev) => (prev ? { ...prev, allowDoctorBillingView: value } : prev));
 
+  const setFrontDeskBilling = (value: boolean) =>
+    setSettings((prev) => (prev ? { ...prev, allowFrontDeskBillingView: value } : prev));
+
   const handleSave = async () => {
     if (!settings || !isDirty || hasInvalid || saveState === 'saving') return;
     setSaveState('saving');
@@ -326,7 +329,7 @@ export const SettingsPage: React.FC = () => {
         <Reveal delay={0.18} className="lg:col-span-2">
           <SectionCard
             title="Billing Visibility"
-            description="Controls whether doctors can open invoices, payments and HMO claims"
+            description="Controls whether doctors and front desk can open invoices, payments and HMO claims"
             icon="💳"
             gradient="from-emerald-500 to-teal-400"
           >
@@ -336,6 +339,14 @@ export const SettingsPage: React.FC = () => {
               label="Allow doctors to view billing"
               hint="Off by default. Billing belongs to the Accounts department; turn this on only if doctors need to see invoices, payments and claims."
             />
+            <div className="mt-5 pt-5 border-t border-neutral-100 dark:border-neutral-800">
+              <ToggleRow
+                checked={settings.allowFrontDeskBillingView}
+                onChange={setFrontDeskBilling}
+                label="Allow front desk to view billing"
+                hint="Off by default. Turn this on when the front desk needs to raise invoices and collect payments; Accounts keeps ownership of claims, settlement and voids."
+              />
+            </div>
           </SectionCard>
         </Reveal>
       </div>

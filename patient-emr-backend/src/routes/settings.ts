@@ -6,9 +6,21 @@ import { ApiError } from '../middleware/errorHandler';
 import { DEFAULT_SETTINGS, SettingKey, loadSettings, validateSetting } from '../utils/settings';
 
 const router = Router();
-router.use(authenticate, adminOnly);
+router.use(authenticate);
 
 export { DEFAULT_SETTINGS, loadSettings };
+
+// GET /api/settings/features — the subset of switches any signed-in UI needs to shape its navigation.
+router.get('/features', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { allowDoctorBillingView, allowFrontDeskBillingView } = await loadSettings();
+    res.json({ success: true, data: { allowDoctorBillingView, allowFrontDeskBillingView } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.use(adminOnly);
 
 // GET /api/settings — persisted settings merged with defaults
 router.get('/', async (_req: Request, res: Response, next: NextFunction) => {

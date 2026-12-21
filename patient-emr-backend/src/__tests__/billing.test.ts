@@ -45,6 +45,9 @@ describe('Billing (invoices, payments, HMO claims)', () => {
   beforeAll(async () => {
     frontDesk = await login('frontdesk@emr.health', 'FrontDesk@EMR2024!');
     admin = await login('admin@emr.health', 'Admin@EMR2024!');
+    // Front desk billing is off by default; this suite exercises the switched-on state.
+    const fdSetting = await api().put('/api/settings').set(auth(admin)).send({ allowFrontDeskBillingView: true });
+    if (fdSetting.status !== 200) throw new Error(`Could not enable front desk billing: ${fdSetting.status}`);
     doctor = await login('dr.smith@emr.health', 'Doctor@EMR2024!');
     patientToken = await login('patient.doe@example.com', 'Patient@EMR2024!');
 
@@ -63,7 +66,7 @@ describe('Billing (invoices, payments, HMO claims)', () => {
   });
 
   afterAll(async () => {
-    await prisma.systemSetting.deleteMany({ where: { key: 'allowDoctorBillingView' } });
+    await prisma.systemSetting.deleteMany({ where: { key: { in: ['allowDoctorBillingView', 'allowFrontDeskBillingView'] } } });
     if (createdInvoiceIds.length > 0) {
       await prisma.payment.deleteMany({ where: { invoiceId: { in: createdInvoiceIds } } });
       await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds } } });
@@ -136,6 +139,41 @@ describe('Billing (invoices, payments, HMO claims)', () => {
       expect((await api().put('/api/settings').set(auth(admin)).send({ allowDoctorBillingView: false })).status).toBe(200);
     }
     expect((await api().get(`/api/billing/invoices/${invoiceId}`).set(auth(doctor))).status).toBe(403);
+  });
+
+  it('keeps billing hidden from front desk until the admin enables it in settings', async () => {
+    expect((await api().put('/api/settings').set(auth(admin)).send({ allowFrontDeskBillingView: false })).status).toBe(200);
+    try {
+      const features = await api().get('/api/settings/features').set(auth(frontDesk));
+      expect(features.status).toBe(200);
+      expect(features.body.data.allowFrontDeskBillingView).toBe(false);
+
+      const invoice = await createInvoice(accountsToken, baseInvoice());
+      expect(invoice.status).toBe(201);
+      const invoiceId = invoice.body.data.invoice.id;
+
+      expect((await createInvoice(frontDesk, baseInvoice())).status).toBe(403);
+      expect((await api().get('/api/billing/summary').set(auth(frontDesk))).status).toBe(403);
+      expect((await api().get('/api/billing/invoices').set(auth(frontDesk))).status).toBe(403);
+      expect((await api().get(`/api/billing/invoices/${invoiceId}`).set(auth(frontDesk))).status).toBe(403);
+      expect((await api().post(`/api/billing/invoices/${invoiceId}/payments`).set(auth(frontDesk)).send({ amountKobo: 100_000, method: 'CASH' })).status).toBe(403);
+      expect((await api().get('/api/billing/claims').set(auth(frontDesk))).status).toBe(403);
+      // Accounts is unaffected.
+      expect((await api().get('/api/billing/invoices').set(auth(accountsToken))).status).toBe(200);
+
+      // Turning the switch on lets front desk bill and collect again.
+      expect((await api().put('/api/settings').set(auth(admin)).send({ allowFrontDeskBillingView: true })).status).toBe(200);
+      const onFeatures = await api().get('/api/settings/features').set(auth(frontDesk));
+      expect(onFeatures.body.data.allowFrontDeskBillingView).toBe(true);
+      const raised = await createInvoice(frontDesk, baseInvoice());
+      expect(raised.status).toBe(201);
+      const raisedId = raised.body.data.invoice.id;
+      expect((await api().post(`/api/billing/invoices/${raisedId}/payments`).set(auth(frontDesk)).send({ amountKobo: 100_000, method: 'CASH' })).status).toBe(201);
+      // Even when enabled, accounts-only work stays closed to front desk.
+      expect((await api().post(`/api/billing/invoices/${raisedId}/void`).set(auth(frontDesk)).send({ reason: 'nope' })).status).toBe(403);
+    } finally {
+      expect((await api().put('/api/settings').set(auth(admin)).send({ allowFrontDeskBillingView: true })).status).toBe(200);
+    }
   });
 
   it('gives the Accounts department billing, claim and settlement control without touching admin-only duties', async () => {
