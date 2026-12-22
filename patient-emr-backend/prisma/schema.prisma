@@ -15,6 +15,12 @@ enum UserRole {
   NURSE
   DOCTOR
   ADMIN
+  FRONT_DESK
+  LAB_TECHNICIAN
+  ACCOUNTS // accounts/finance officer: owns billing, payments and HMO claims
+  PHARMACIST // dispensary: verifies prescriptions, dispenses medication, manages stock
+  PLATFORM_OWNER // SaaS platform owner: full access to the platform console
+  PLATFORM_SUPPORT // SaaS support staff: limited read + trial/suspension controls in the platform console
 }
 
 enum UserStatus {
@@ -26,6 +32,7 @@ enum UserStatus {
 enum AppointmentStatus {
   SCHEDULED
   CONFIRMED
+  CHECKED_IN
   COMPLETED
   CANCELLED
   NO_SHOW
@@ -37,221 +44,481 @@ enum LabResultStatus {
   REVIEWED
 }
 
+enum VisitStatus {
+  WAITING // registered at front desk, awaiting vitals
+  TRIAGED // vitals taken, awaiting doctor assignment at front desk
+  ASSIGNED // doctor assigned, awaiting consultation
+  IN_CONSULTATION // doctor is seeing the patient
+  IN_LAB // sent to lab, awaiting samples / results
+  AWAITING_REVIEW // lab results ready, doctor to review with patient
+  AWAITING_PHARMACY // consultation done and prescriptions sent to the dispensary, awaiting payment/dispensing
+  COMPLETED
+  CANCELLED
+}
+
+enum LabOrderStatus {
+  ORDERED
+  SAMPLE_COLLECTED
+  RESULT_READY
+  REVIEWED
+  CANCELLED
+}
+
 model User {
-  id                String     @id @default(cuid())
-  email             String     @unique
-  password          String
-  firstName         String
-  lastName          String
-  role              UserRole
-  status            UserStatus @default(ACTIVE)
-  phone             String?
-  dateOfBirth       DateTime?
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
-  createdBy         String?    // Admin who created this user
+  id          String     @id @default(cuid())
+  email       String     @unique
+  password    String
+  firstName   String
+  lastName    String
+  role        UserRole
+  status      UserStatus @default(ACTIVE)
+  phone       String?
+  dateOfBirth DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  createdBy   String? // Admin who created this user
 
   // Password reset
-  resetToken        String?    @unique
-  resetTokenExpiry  DateTime?
+  resetToken       String?   @unique
+  resetTokenExpiry DateTime?
 
   // Email verification
-  emailVerified     Boolean    @default(false)
-  verifyToken       String?    @unique
+  emailVerified Boolean @default(false)
+  verifyToken   String? @unique
+
+  // Login lockout (maxLoginAttempts setting)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+
+  // Two-factor authentication (TOTP); secrets are AES-256-GCM encrypted (src/utils/mfa.ts)
+  mfaEnabled       Boolean           @default(false)
+  mfaSecret        String?
+  mfaPendingSecret String?
+  recoveryCodes    MfaRecoveryCode[]
 
   // Relations
-  patientProfile    PatientProfile?
-  doctorProfile     DoctorProfile?
-  nurseProfile      NurseProfile?
+  patientProfile PatientProfile?
+  doctorProfile  DoctorProfile?
+  nurseProfile   NurseProfile?
 
   // Appointments
-  patientAppointments  Appointment[] @relation("PatientAppointments")
-  doctorAppointments   Appointment[] @relation("DoctorAppointments")
+  patientAppointments Appointment[] @relation("PatientAppointments")
+  doctorAppointments  Appointment[] @relation("DoctorAppointments")
+
+  // Scheduling
+  doctorLeaves    DoctorLeave[]   @relation("DoctorLeaves")
+  patientWaitlist WaitlistEntry[] @relation("PatientWaitlist")
+  doctorWaitlist  WaitlistEntry[] @relation("DoctorWaitlist")
 
   // Messages
-  sentMessages      Message[]  @relation("SentMessages")
-  receivedMessages  Message[]  @relation("ReceivedMessages")
+  sentMessages     Message[] @relation("SentMessages")
+  receivedMessages Message[] @relation("ReceivedMessages")
+
+  // In-app notifications
+  notifications Notification[]
 
   // Activity logs
-  activityLogs      ActivityLog[]
+  activityLogs ActivityLog[]
 
   // Sessions
-  sessions          Session[]
+  sessions Session[]
+
+  // Billing
+  patientInvoices  Invoice[] @relation("PatientInvoices")
+  issuedInvoices   Invoice[] @relation("IssuedInvoices")
+  receivedPayments Payment[] @relation("ReceivedPayments")
+
+  // Visits & lab workflow
+  patientVisits      Visit[]     @relation("PatientVisits")
+  doctorVisits       Visit[]     @relation("DoctorVisits")
+  orderedLabOrders   LabOrder[]  @relation("OrderedLabOrders")
+  collectedSamples   LabOrder[]  @relation("CollectedSamples")
+  resultedLabOrders  LabOrder[]  @relation("ResultedLabOrders")
+  reviewedLabOrders  LabOrder[]  @relation("ReviewedLabOrders")
+  uploadedLabResults LabResult[] @relation("ResultedLabResults")
+  reviewedLabResults LabResult[] @relation("ReviewedLabResults")
+
+  // Break-glass access grants
+  accessGrantsReceived PatientAccessGrant[] @relation("PatientAccessGrants")
+  accessGrantsGiven    PatientAccessGrant[] @relation("GrantedAccess")
+
+  // Staff invitations sent by this admin
+  sentInvites    Invite[] @relation("SentInvites")
+  organisationId String   @default("org_default")
 
   @@map("users")
 }
 
 model Session {
-  id        String   @id @default(cuid())
-  userId    String
-  token     String   @unique
-  expiresAt DateTime
-  createdAt DateTime @default(now())
-  ipAddress String?
-  userAgent String?
+  id           String   @id @default(cuid())
+  userId       String
+  token        String   @unique
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  lastActiveAt DateTime @default(now())
+  ipAddress    String?
+  userAgent    String?
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("sessions")
 }
 
-model PatientProfile {
-  id              String   @id @default(cuid())
-  userId          String   @unique
-  patientId       String   @unique @default(cuid())
-  bloodType       String?
-  allergies       String?
-  emergencyContact String?
-  emergencyPhone  String?
-  address         String?
-  insuranceNumber String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+model MfaRecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
 
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  vitalSigns      VitalSign[]
-  labResults      LabResult[]
-  prescriptions   Prescription[]
-  consultations   Consultation[]
-  patientRecords  PatientRecord[]
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("mfa_recovery_codes")
+}
+
+model PatientProfile {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  // Short sequential chart ID (P-0001…), allocated by src/utils/patientId.ts
+  patientId        String   @unique
+  bloodType        String?
+  allergies        String?
+  emergencyContact String?
+  emergencyPhone   String?
+  address          String?
+  insuranceNumber  String?
+  // HMO / health insurance cover captured at front-desk registration
+  hmoProvider      String?
+  hmoPlan          String?
+  hmoMemberId      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vitalSigns     VitalSign[]
+  labResults     LabResult[]
+  labOrders      LabOrder[]
+  prescriptions  Prescription[]
+  consultations  Consultation[]
+  patientRecords PatientRecord[]
+  organisationId String          @default("org_default")
 
   @@map("patient_profiles")
 }
 
 model DoctorProfile {
-  id              String   @id @default(cuid())
-  userId          String   @unique
-  doctorId        String   @unique @default(cuid())
-  specialization  String?
-  licenseNumber   String?
-  department      String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  doctorId       String   @unique @default(cuid())
+  specialization String?
+  licenseNumber  String?
+  department     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  consultations   Consultation[]
-  reports         Report[]
-  uploadedLabResults LabResult[] @relation("DoctorLabResults")
-  prescriptions   Prescription[]
+  user               User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  consultations      Consultation[]
+  reports            Report[]
+  uploadedLabResults LabResult[]    @relation("DoctorLabResults")
+  prescriptions      Prescription[]
+  organisationId     String         @default("org_default")
 
   @@map("doctor_profiles")
 }
 
 model NurseProfile {
-  id              String   @id @default(cuid())
-  userId          String   @unique
-  nurseId         String   @unique @default(cuid())
-  department      String?
-  licenseNumber   String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  nurseId       String   @unique @default(cuid())
+  department    String?
+  licenseNumber String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  vitalSigns      VitalSign[]
-  patientRecords  PatientRecord[]
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vitalSigns     VitalSign[]
+  patientRecords PatientRecord[]
+  organisationId String          @default("org_default")
 
   @@map("nurse_profiles")
 }
 
 model Appointment {
-  id          String            @id @default(cuid())
-  patientId   String
-  doctorId    String
-  scheduledAt DateTime
-  duration    Int               @default(30) // minutes
-  status      AppointmentStatus @default(SCHEDULED)
-  notes       String?
-  reason      String?
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  id              String            @id @default(cuid())
+  patientId       String
+  doctorId        String
+  scheduledAt     DateTime
+  duration        Int               @default(30) // minutes
+  status          AppointmentStatus @default(SCHEDULED)
+  notes           String?
+  reason          String?
+  rescheduledAt   DateTime?
+  rescheduleCount Int               @default(0)
+  cancelledAt     DateTime?
+  cancelledById   String?
+  cancelReason    String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
-  patient     User              @relation("PatientAppointments", fields: [patientId], references: [id])
-  doctor      User              @relation("DoctorAppointments", fields: [doctorId], references: [id])
-  consultation Consultation?
+  patient        User          @relation("PatientAppointments", fields: [patientId], references: [id])
+  doctor         User          @relation("DoctorAppointments", fields: [doctorId], references: [id])
+  consultation   Consultation?
+  visit          Visit?
+  organisationId String        @default("org_default")
 
+  @@index([scheduledAt])
   @@map("appointments")
 }
 
+enum WaitlistStatus {
+  WAITING
+  OFFERED
+  BOOKED
+  CANCELLED
+}
+
+/// A doctor's time off: every slot between startDate and endDate (inclusive, local days) is unbookable.
+model DoctorLeave {
+  id          String    @id @default(cuid())
+  doctorId    String
+  startDate   DateTime
+  endDate     DateTime
+  reason      String?
+  createdById String
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  doctor         User   @relation("DoctorLeaves", fields: [doctorId], references: [id], onDelete: Cascade)
+  organisationId String @default("org_default")
+
+  @@index([doctorId, startDate, endDate])
+  @@map("doctor_leaves")
+}
+
+/// Patients waiting for a slot with a doctor (or any doctor). A cancellation offers the freed slot to the oldest waiting entry.
+model WaitlistEntry {
+  id            String         @id @default(cuid())
+  patientId     String
+  doctorId      String?
+  preferredDate DateTime?
+  reason        String?
+  status        WaitlistStatus @default(WAITING)
+  offeredAt     DateTime?
+  appointmentId String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  patient        User   @relation("PatientWaitlist", fields: [patientId], references: [id], onDelete: Cascade)
+  doctor         User?  @relation("DoctorWaitlist", fields: [doctorId], references: [id])
+  organisationId String @default("org_default")
+
+  @@index([status, doctorId])
+  @@index([patientId])
+  @@map("waitlist_entries")
+}
+
 model VitalSign {
-  id              String   @id @default(cuid())
+  id               String   @id @default(cuid())
   patientProfileId String
-  nurseProfileId  String?
-  temperature     Float?   // Celsius
-  systolicBP      Int?     // mmHg
-  diastolicBP     Int?     // mmHg
-  heartRate       Int?     // bpm
-  respiratoryRate Int?     // breaths/min
-  oxygenSaturation Float?  // %
-  weight          Float?   // kg
-  height          Float?   // cm
-  notes           String?
-  recordedAt      DateTime @default(now())
-  createdAt       DateTime @default(now())
+  nurseProfileId   String?
+  temperature      Float? // Celsius
+  systolicBP       Int? // mmHg
+  diastolicBP      Int? // mmHg
+  heartRate        Int? // bpm
+  respiratoryRate  Int? // breaths/min
+  oxygenSaturation Float? // %
+  weight           Float? // kg
+  height           Float? // cm
+  notes            String?
+  visitId          String?
+  recordedAt       DateTime @default(now())
+  createdAt        DateTime @default(now())
 
-  patientProfile  PatientProfile @relation(fields: [patientProfileId], references: [id])
-  nurseProfile    NurseProfile?  @relation(fields: [nurseProfileId], references: [id])
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
+  nurseProfile   NurseProfile?  @relation(fields: [nurseProfileId], references: [id])
+  visit          Visit?         @relation(fields: [visitId], references: [id])
+  organisationId String         @default("org_default")
 
+  @@index([visitId])
   @@map("vital_signs")
 }
 
 model LabResult {
-  id              String          @id @default(cuid())
+  id               String          @id @default(cuid())
   patientProfileId String
-  doctorProfileId String?
-  testName        String
-  testDate        DateTime
-  status          LabResultStatus @default(PENDING)
-  results         String?         // JSON or text
-  fileUrl         String?
-  notes           String?
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
+  doctorProfileId  String?
+  testName         String
+  testDate         DateTime
+  status           LabResultStatus @default(PENDING)
+  results          String? // JSON or text
+  fileUrl          String? // stored filename (served through an authenticated download route)
+  notes            String?
+  labOrderId       String?
+  attachmentName   String?
+  attachmentMime   String?
+  resultedById     String?
+  resultedAt       DateTime?
+  reviewedById     String?
+  reviewedAt       DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
-  patientProfile  PatientProfile  @relation(fields: [patientProfileId], references: [id])
-  doctorProfile   DoctorProfile?  @relation("DoctorLabResults", fields: [doctorProfileId], references: [id])
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
+  doctorProfile  DoctorProfile? @relation("DoctorLabResults", fields: [doctorProfileId], references: [id])
+  labOrder       LabOrder?      @relation(fields: [labOrderId], references: [id])
+  resultedBy     User?          @relation("ResultedLabResults", fields: [resultedById], references: [id])
+  reviewedBy     User?          @relation("ReviewedLabResults", fields: [reviewedById], references: [id])
+  organisationId String         @default("org_default")
 
+  @@index([labOrderId])
   @@map("lab_results")
 }
 
 model Prescription {
-  id              String   @id @default(cuid())
+  id               String    @id @default(cuid())
   patientProfileId String
-  doctorProfileId String
-  medicationName  String
-  dosage          String
-  frequency       String
-  startDate       DateTime
-  endDate         DateTime?
-  instructions    String?
-  isActive        Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  doctorProfileId  String
+  medicationName   String
+  dosage           String
+  frequency        String
+  startDate        DateTime
+  endDate          DateTime?
+  instructions     String?
+  isActive         Boolean   @default(true)
+  // Pharmacy dispensing: optional formulary link, quantity to dispense, and the visit it belongs to.
+  drugId           String?
+  quantity         Int       @default(1)
+  visitId          String?
+  sentToPharmacyAt DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  patientProfile  PatientProfile @relation(fields: [patientProfileId], references: [id])
-  doctorProfile   DoctorProfile  @relation(fields: [doctorProfileId], references: [id])
+  patientProfile PatientProfile        @relation(fields: [patientProfileId], references: [id])
+  doctorProfile  DoctorProfile         @relation(fields: [doctorProfileId], references: [id])
+  drug           Drug?                 @relation(fields: [drugId], references: [id])
+  visit          Visit?                @relation(fields: [visitId], references: [id])
+  dispense       PrescriptionDispense?
+  organisationId String                @default("org_default")
 
+  @@index([visitId])
   @@map("prescriptions")
 }
 
-model Consultation {
-  id              String   @id @default(cuid())
-  patientProfileId String
-  doctorProfileId String
-  appointmentId   String?  @unique
-  chiefComplaint  String?
-  diagnosis       String?
-  notes           String?
-  followUpDate    DateTime?
-  status          String   @default("in_progress") // in_progress, completed
-  startedAt       DateTime @default(now())
-  completedAt     DateTime?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+enum DispenseStatus {
+  PENDING // sent to pharmacy, not yet handed out
+  PARTIAL // some quantity handed out (e.g. limited stock)
+  DISPENSED
+  CANCELLED
+}
 
-  patientProfile  PatientProfile @relation(fields: [patientProfileId], references: [id])
-  doctorProfile   DoctorProfile  @relation(fields: [doctorProfileId], references: [id])
-  appointment     Appointment?   @relation(fields: [appointmentId], references: [id])
-  reports         Report[]
+/// Formulary / drug catalogue. One row per sellable item (name + form + strength).
+model Drug {
+  id            String   @id @default(cuid())
+  name          String
+  genericName   String?
+  form          String   @default("TABLET") // TABLET | CAPSULE | SYRUP | INJECTION | CREAM | OTHER
+  strength      String?
+  unitPriceKobo Int      @default(0)
+  reorderLevel  Int      @default(10) // low-stock alert when total stock falls to or below this
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  batches       StockBatch[]
+  prescriptions Prescription[]
+  organisationId String  @default("org_default")
+
+  @@index([name])
+  @@map("drugs")
+}
+
+/// Stock batches tracked by expiry so the pharmacy dispenses first-expiry-first-out.
+model StockBatch {
+  id               String    @id @default(cuid())
+  drugId           String
+  batchNumber      String
+  quantityReceived Int
+  quantityOnHand   Int
+  expiryDate       DateTime
+  receivedById     String?
+  receivedAt       DateTime  @default(now())
+
+  drug           Drug   @relation(fields: [drugId], references: [id], onDelete: Cascade)
+  organisationId String @default("org_default")
+
+  @@index([drugId, expiryDate])
+  @@map("stock_batches")
+}
+
+/// One per prescription sent to the dispensary; carries the payment gate and what was handed out.
+model PrescriptionDispense {
+  id                String         @id @default(cuid())
+  prescriptionId    String         @unique
+  visitId           String?
+  patientProfileId  String
+  invoiceId         String? // pharmacy invoice that must be paid (or HMO-approved) before dispensing
+  quantity          Int
+  quantityDispensed Int            @default(0)
+  status            DispenseStatus @default(PENDING)
+  dispensedById     String?
+  dispensedAt       DateTime?
+  notes             String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  prescription   Prescription   @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  items          DispenseItem[]
+  invoice        Invoice?       @relation(fields: [invoiceId], references: [id])
+  organisationId String         @default("org_default")
+
+  @@index([status])
+  @@index([visitId])
+  @@map("prescription_dispenses")
+}
+
+model DispenseItem {
+  id            String   @id @default(cuid())
+  dispenseId    String
+  drugId        String
+  drugName      String
+  batchId       String?
+  batchNumber   String?
+  expiryDate    DateTime?
+  quantity      Int
+  unitPriceKobo Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  dispense       PrescriptionDispense @relation(fields: [dispenseId], references: [id], onDelete: Cascade)
+  organisationId String               @default("org_default")
+
+  @@index([dispenseId])
+  @@map("dispense_items")
+}
+
+model Consultation {
+  id               String    @id @default(cuid())
+  patientProfileId String
+  doctorProfileId  String
+  appointmentId    String?   @unique
+  visitId          String?   @unique
+  chiefComplaint   String?
+  diagnosis        String?
+  notes            String?
+  followUpDate     DateTime?
+  status           String    @default("in_progress") // in_progress, completed
+  startedAt        DateTime  @default(now())
+  completedAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
+  doctorProfile  DoctorProfile  @relation(fields: [doctorProfileId], references: [id])
+  appointment    Appointment?   @relation(fields: [appointmentId], references: [id])
+  visit          Visit?         @relation(fields: [visitId], references: [id])
+  labOrders      LabOrder[]
+  reports        Report[]
+  organisationId String         @default("org_default")
 
   @@map("consultations")
 }
@@ -265,70 +532,505 @@ model Report {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  consultation    Consultation @relation(fields: [consultationId], references: [id])
-  doctorProfile   DoctorProfile @relation(fields: [doctorProfileId], references: [id])
+  consultation   Consultation  @relation(fields: [consultationId], references: [id])
+  doctorProfile  DoctorProfile @relation(fields: [doctorProfileId], references: [id])
+  organisationId String        @default("org_default")
 
   @@map("reports")
 }
 
 model PatientRecord {
-  id              String   @id @default(cuid())
+  id               String   @id @default(cuid())
   patientProfileId String
-  nurseProfileId  String?
-  chiefComplaint  String?
-  symptoms        String?
-  observations    String?
-  notes           String?
-  recordedAt      DateTime @default(now())
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  nurseProfileId   String?
+  chiefComplaint   String?
+  symptoms         String?
+  observations     String?
+  notes            String?
+  recordedAt       DateTime @default(now())
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  patientProfile  PatientProfile @relation(fields: [patientProfileId], references: [id])
-  nurseProfile    NurseProfile?  @relation(fields: [nurseProfileId], references: [id])
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id])
+  nurseProfile   NurseProfile?  @relation(fields: [nurseProfileId], references: [id])
+  organisationId String         @default("org_default")
 
   @@map("patient_records")
 }
 
 model Message {
-  id          String   @id @default(cuid())
-  senderId    String
-  receiverId  String
-  subject     String?
-  content     String
-  isRead      Boolean  @default(false)
-  readAt      DateTime?
-  createdAt   DateTime @default(now())
+  id         String    @id @default(cuid())
+  senderId   String
+  receiverId String
+  subject    String?
+  content    String
+  isRead     Boolean   @default(false)
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
 
-  sender      User     @relation("SentMessages", fields: [senderId], references: [id])
-  receiver    User     @relation("ReceivedMessages", fields: [receiverId], references: [id])
+  sender         User   @relation("SentMessages", fields: [senderId], references: [id])
+  receiver       User   @relation("ReceivedMessages", fields: [receiverId], references: [id])
+  organisationId String @default("org_default")
 
   @@map("messages")
 }
 
-model ActivityLog {
-  id          String   @id @default(cuid())
-  userId      String?
-  action      String
-  resource    String?
-  resourceId  String?
-  details     String?  // JSON
-  ipAddress   String?
-  userAgent   String?
-  createdAt   DateTime @default(now())
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  body      String
+  link      String?
+  refId     String? // related record (message id, appointment id, ...) so it can be resolved later
+  isRead    Boolean   @default(false)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
 
-  user        User?    @relation(fields: [userId], references: [id])
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisationId String @default("org_default")
+
+  @@index([userId, isRead, createdAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  resource   String?
+  resourceId String?
+  details    String? // JSON
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  user           User?  @relation(fields: [userId], references: [id])
+  organisationId String @default("org_default")
 
   @@map("activity_logs")
 }
 
 model SystemSetting {
+  id             String   @id @default(cuid())
+  organisationId String   @default("org_default")
+  key            String
+  value          String
+  description    String?
+  updatedBy      String?
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+
+  @@unique([organisationId, key])
+  @@map("system_settings")
+}
+
+// ============================================================================
+// Front desk & lab workflow
+// ============================================================================
+
+/// A single patient encounter from front-desk registration to discharge.
+/// Appointments are optional: walk-ins get a Visit with no appointment.
+model Visit {
+  id            String      @id @default(cuid())
+  patientId     String
+  doctorId      String? // assigned at front desk after triage
+  appointmentId String?     @unique
+  status        VisitStatus @default(WAITING)
+  reason        String?
+  checkedInAt   DateTime    @default(now())
+  checkedInById String?
+  triagedAt     DateTime?
+  triagedById   String?
+  assignedAt    DateTime?
+  assignedById  String?
+  startedAt     DateTime?
+  labSentAt     DateTime?
+  completedAt   DateTime?
+  cancelledAt   DateTime?
+  cancelReason  String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  patient        User          @relation("PatientVisits", fields: [patientId], references: [id])
+  doctor         User?         @relation("DoctorVisits", fields: [doctorId], references: [id])
+  appointment    Appointment?  @relation(fields: [appointmentId], references: [id])
+  consultation   Consultation?
+  vitalSigns     VitalSign[]
+  labOrders      LabOrder[]
+  prescriptions  Prescription[]
+  invoices       Invoice[]
+  organisationId String        @default("org_default")
+
+  @@index([status])
+  @@index([patientId])
+  @@index([doctorId])
+  @@index([checkedInAt])
+  @@map("visits")
+}
+
+/// A doctor's request to the laboratory for one or more tests.
+model LabOrder {
+  id                  String         @id @default(cuid())
+  visitId             String?
+  patientProfileId    String
+  orderedById         String
+  status              LabOrderStatus @default(ORDERED)
+  clinicalNotes       String?
+  orderedAt           DateTime       @default(now())
+  sampleType          String?
+  sampleCollectedAt   DateTime?
+  sampleCollectedById String?
+  resultReadyAt       DateTime?
+  resultedById        String?
+  reviewedAt          DateTime?
+  reviewedById        String?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  visit             Visit?         @relation(fields: [visitId], references: [id])
+  patientProfile    PatientProfile @relation(fields: [patientProfileId], references: [id])
+  orderedBy         User           @relation("OrderedLabOrders", fields: [orderedById], references: [id])
+  sampleCollectedBy User?          @relation("CollectedSamples", fields: [sampleCollectedById], references: [id])
+  resultedBy        User?          @relation("ResultedLabOrders", fields: [resultedById], references: [id])
+  reviewedBy        User?          @relation("ReviewedLabOrders", fields: [reviewedById], references: [id])
+  results           LabResult[]
+  consultation      Consultation?  @relation(fields: [consultationId], references: [id])
+  consultationId    String?
+  organisationId    String         @default("org_default")
+
+  @@index([status])
+  @@index([visitId])
+  @@index([patientProfileId])
+  @@map("lab_orders")
+}
+
+/// Time-boxed, reason-logged break-glass access a doctor opens to treat a patient outside their care team.
+model PatientAccessGrant {
+  id              String    @id @default(cuid())
+  patientUserId   String
+  grantedToUserId String
+  reason          String
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  patient        User   @relation("PatientAccessGrants", fields: [patientUserId], references: [id], onDelete: Cascade)
+  grantedTo      User   @relation("GrantedAccess", fields: [grantedToUserId], references: [id], onDelete: Cascade)
+  organisationId String @default("org_default")
+
+  @@index([grantedToUserId, patientUserId])
+  @@index([patientUserId])
+  @@map("patient_access_grants")
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+/// Single-use staff invitation. Only the SHA-256 hash of the token is stored; the raw token
+/// exists solely in the invite link handed to the invitee.
+model Invite {
+  id          String       @id @default(cuid())
+  email       String
+  firstName   String
+  lastName    String
+  phone       String?
+  role        UserRole
+  tokenHash   String       @unique
+  status      InviteStatus @default(PENDING)
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime     @default(now())
+  invitedById String
+
+  invitedBy      User   @relation("SentInvites", fields: [invitedById], references: [id], onDelete: Cascade)
+  organisationId String @default("org_default")
+
+  @@index([email])
+  @@index([status])
+  @@map("invites")
+}
+
+enum OrganisationStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  CANCELLED
+}
+
+enum BillingCycle {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  CANCELLED
+}
+
+enum PlatformPaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+model Organisation {
+  id                String             @id @default(cuid())
+  name              String
+  slug              String             @unique
+  displayName       String? // white-label name shown in the UI; falls back to name
+  logoUrl           String?
+  primaryColor      String             @default("#3A7BC8")
+  supportEmail      String?
+  billingEmail      String?
+  currency          String             @default("NGN") // preferred display currency: NGN | USD
+  plan              String             @default("STARTER") // Plan.code
+  status            OrganisationStatus @default(ACTIVE)
+  trialEndsAt       DateTime?
+  graceEndsAt       DateTime? // when a PAST_DUE clinic loses access
+  dataRetentionDays Int                @default(90)
+  customDomain      String?            @unique
+  isActive          Boolean            @default(true)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  subscriptions Subscription[]
+  payments      SubscriptionPayment[]
+
+  @@map("organisations")
+}
+
+model Plan {
+  id                String   @id @default(cuid())
+  code              String   @unique
+  name              String
+  tagline           String?
+  description       String?
+  monthlyPriceNgn   Int      @default(0) // kobo
+  yearlyPriceNgn    Int      @default(0)
+  monthlyPriceUsd   Int      @default(0) // cents
+  yearlyPriceUsd    Int      @default(0)
+  maxDoctors        Int? // null = unlimited
+  maxStaff          Int?
+  maxPatients       Int?
+  features          String[] @default([])
+  paystackPlanNgn   String? // Paystack plan code for NGN subscriptions
+  paystackPlanUsd   String? // Paystack plan code for USD subscriptions
+  isActive          Boolean  @default(true)
+  isPublic          Boolean  @default(true) // shown on the public pricing page
+  sortOrder         Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@map("plans")
+}
+
+model Subscription {
+  id                       String             @id @default(cuid())
+  organisationId           String             @default("org_default")
+  planCode                 String
+  cycle                    BillingCycle       @default(MONTHLY)
+  status                   SubscriptionStatus @default(TRIALING)
+  currency                 String             @default("NGN")
+  amount                   Int                @default(0) // minor units charged each period
+  periodStart              DateTime           @default(now())
+  periodEnd                DateTime
+  trialEndsAt              DateTime?
+  cancelAtPeriodEnd        Boolean            @default(false)
+  cancelledAt              DateTime?
+  paystackSubscriptionCode String? // Paystack subscription code for recurring billing
+  paystackEmailToken       String?
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+
+  organisation Organisation          @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  payments     SubscriptionPayment[]
+
+  @@index([organisationId])
+  @@index([status])
+  @@map("subscriptions")
+}
+
+model SubscriptionPayment {
+  id             String                @id @default(cuid())
+  organisationId String                @default("org_default")
+  subscriptionId String?
+  reference      String                @unique
+  amount         Int // minor units
+  currency       String                @default("NGN")
+  status         PlatformPaymentStatus @default(PENDING)
+  channel        String? // card | manual | ...
+  provider       String                @default("PAYSTACK") // PAYSTACK | MANUAL
+  receiptNumber  String?               @unique
+  periodStart    DateTime?
+  periodEnd      DateTime?
+  paidAt         DateTime?
+  notes              String?
+  authorizationCode  String? // Paystack reusable card token, for automatic renewal charges
+  paidEmail          String?
+  createdAt          DateTime              @default(now())
+
+  organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([organisationId])
+  @@index([status])
+  @@map("subscription_payments")
+}
+
+model PlatformSetting {
   id          String   @id @default(cuid())
   key         String   @unique
   value       String
   description String?
   updatedBy   String?
   updatedAt   DateTime @updatedAt
-  createdAt   DateTime @default(now())
 
-  @@map("system_settings")
+  @@map("platform_settings")
+}
+
+model PlatformAuditLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  actorEmail String
+  actorRole  String
+  action     String
+  targetType String
+  targetId   String?
+  metadata   Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([targetType, targetId])
+  @@map("platform_audit_logs")
+}
+
+model PlatformWebhookEvent {
+  id          String    @id @default(cuid())
+  provider    String    @default("PAYSTACK")
+  eventId     String    @unique
+  eventType   String
+  status      String    @default("RECEIVED") // RECEIVED | PROCESSED | IGNORED | FAILED
+  error       String?
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@map("platform_webhook_events")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CARD
+  PAYSTACK
+  HMO
+}
+
+enum ClaimStatus {
+  NONE
+  PENDING
+  SUBMITTED
+  APPROVED
+  REJECTED
+  SETTLED
+}
+
+// All amounts are integer kobo (1 naira = 100 kobo) so totals never drift from float rounding.
+model Invoice {
+  id                      String        @id @default(cuid())
+  invoiceNumber           String        @unique
+  patientId               String
+  visitId                 String?
+  status                  InvoiceStatus @default(ISSUED)
+  currency                String        @default("NGN")
+  subtotalKobo            Int           @default(0)
+  discountKobo            Int           @default(0)
+  totalKobo               Int           @default(0)
+  amountPaidKobo          Int           @default(0)
+  notes                   String?
+  issuedById              String
+  issuedAt                DateTime      @default(now())
+  voidedAt                DateTime?
+  voidReason              String?
+  isHmo                   Boolean       @default(false)
+  hmoProvider             String?
+  hmoMemberId             String?
+  claimStatus             ClaimStatus   @default(NONE)
+  claimNumber             String?
+  claimSubmittedAt        DateTime?
+  claimApprovedAmountKobo Int           @default(0)
+  claimNote               String?
+  // Set on invoices raised by the pharmacy when prescriptions are sent for dispensing.
+  pharmacyVisitId         String?
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+
+  patient        User          @relation("PatientInvoices", fields: [patientId], references: [id])
+  visit          Visit?        @relation(fields: [visitId], references: [id])
+  issuedBy       User          @relation("IssuedInvoices", fields: [issuedById], references: [id])
+  items          InvoiceItem[]
+  payments       Payment[]
+  dispenses      PrescriptionDispense[]
+  organisationId String        @default("org_default")
+
+  @@index([patientId])
+  @@index([status])
+  @@index([claimStatus])
+  @@index([pharmacyVisitId])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id            String @id @default(cuid())
+  invoiceId     String
+  description   String
+  category      String @default("CONSULTATION") // CONSULTATION | LAB | MEDICATION | PROCEDURE | OTHER
+  quantity      Int    @default(1)
+  unitPriceKobo Int    @default(0)
+  totalKobo     Int    @default(0)
+
+  invoice        Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  organisationId String  @default("org_default")
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  invoiceId      String
+  amountKobo     Int
+  method         PaymentMethod
+  reference      String? // bank transfer / card / Paystack reference
+  idempotencyKey String? // caller-supplied key so a retried request cannot double-charge
+  notes          String?
+  receivedById   String? // null for provider webhooks
+  receivedAt     DateTime      @default(now())
+
+  invoice        Invoice @relation(fields: [invoiceId], references: [id])
+  receivedBy     User?   @relation("ReceivedPayments", fields: [receivedById], references: [id])
+  organisationId String  @default("org_default")
+
+  @@unique([organisationId, idempotencyKey])
+  @@unique([organisationId, reference])
+  @@index([invoiceId])
+  @@map("payments")
 }

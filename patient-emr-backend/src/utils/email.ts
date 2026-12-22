@@ -25,9 +25,10 @@ const createTransporter = async () => {
     });
   }
 
-  // Development: use Ethereal test account
+  // Development: one Ethereal test inbox reused for every email this server sends
   const testAccount = await nodemailer.createTestAccount();
-  const transporter = nodemailer.createTransport({
+  if (process.env.NODE_ENV !== 'test') console.log('📧 Dev email account:', testAccount.user);
+  return nodemailer.createTransport({
     host: 'smtp.ethereal.email',
     port: 587,
     secure: false,
@@ -36,17 +37,28 @@ const createTransporter = async () => {
       pass: testAccount.pass,
     },
   });
+};
 
-  console.log('📧 Dev email account:', testAccount.user);
-  return transporter;
+let transporterPromise: Promise<nodemailer.Transporter> | null = null;
+
+const getTransporter = (): Promise<nodemailer.Transporter> => {
+  if (!transporterPromise) {
+    transporterPromise = createTransporter().catch((error) => {
+      transporterPromise = null; // let the next send retry instead of caching the failure
+      throw error;
+    });
+  }
+  return transporterPromise;
 };
 
 /**
- * Send an email
+ * Send an email. Returns the inbox preview URL when the message was captured by the
+ * development test inbox (Ethereal), otherwise null. Best-effort: a failure is logged
+ * and swallowed in development, but throws in production.
  */
-export const sendEmail = async (options: EmailOptions): Promise<void> => {
+export const sendEmail = async (options: EmailOptions): Promise<string | null> => {
   try {
-    const transporter = await createTransporter();
+    const transporter = await getTransporter();
 
     const info = await transporter.sendMail({
       from: process.env.SMTP_FROM || '"Patient EMR System" <noreply@emr.health>',
@@ -56,15 +68,18 @@ export const sendEmail = async (options: EmailOptions): Promise<void> => {
       text: options.text,
     });
 
-    if (process.env.NODE_ENV !== 'production') {
-      console.log('📧 Email sent:', nodemailer.getTestMessageUrl(info));
+    const previewUrl = nodemailer.getTestMessageUrl(info) || null;
+    if (previewUrl && process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test') {
+      console.log('📧 Email preview:', previewUrl);
     }
+    return previewUrl;
   } catch (error) {
     console.error('Failed to send email:', error);
     // Don't throw — email failure shouldn't break the auth flow in dev
     if (process.env.NODE_ENV === 'production') {
       throw new Error('Failed to send email');
     }
+    return null;
   }
 };
 
@@ -237,5 +252,50 @@ export const emailTemplates = {
       </html>
     `,
     text: `Hi ${firstName}, your password has been changed successfully. If you didn't do this, contact your administrator.`,
+  }),
+
+  staffInvite: (firstName: string, roleLabel: string, inviteUrl: string, expiresInHours: number) => ({
+    subject: `You're invited to join Patient EMR as ${/^[aeiou]/i.test(roleLabel) ? 'an' : 'a'} ${roleLabel}`,
+    html: `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <style>
+          body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 0; background: #F8F9FA; }
+          .container { max-width: 600px; margin: 40px auto; background: white; border-radius: 16px; overflow: hidden; box-shadow: 0 8px 32px rgba(0,0,0,0.12); }
+          .header { background: linear-gradient(135deg, #4A90E2 0%, #2ECC71 100%); padding: 40px 32px; text-align: center; }
+          .header h1 { color: white; margin: 0; font-size: 28px; font-weight: 700; }
+          .body { padding: 40px 32px; }
+          .text { color: #5F6368; font-size: 15px; line-height: 1.6; }
+          .cta-button { display: inline-block; background: linear-gradient(135deg, #4A90E2 0%, #2ECC71 100%); color: white; text-decoration: none; padding: 14px 32px; border-radius: 12px; font-weight: 600; margin: 24px 0; }
+          .expiry-note { background: #FFF7ED; border: 1px solid #FED7AA; border-radius: 12px; padding: 16px; color: #C2410C; font-size: 14px; margin: 24px 0; }
+          .footer { background: #F8F9FA; padding: 24px 32px; text-align: center; color: #9CA3AF; font-size: 13px; }
+        </style>
+      </head>
+      <body>
+        <div class="container">
+          <div class="header"><h1>You've been invited</h1></div>
+          <div class="body">
+            <p class="text">Hi ${firstName},</p>
+            <p class="text">
+              You've been invited to join Patient EMR as <strong>${roleLabel}</strong>.
+              Click the button below to choose your password and activate your account.
+            </p>
+            <a href="${inviteUrl}" class="cta-button">Accept Invitation →</a>
+            <div class="expiry-note">
+              ⏰ This invitation link works once and expires in <strong>${expiresInHours} hours</strong>.
+            </div>
+            <p class="text" style="margin-top: 24px; font-size: 13px; color: #9CA3AF;">
+              If the button doesn't work, copy and paste this URL into your browser:<br>
+              <a href="${inviteUrl}" style="color: #4A90E2; word-break: break-all;">${inviteUrl}</a>
+            </p>
+          </div>
+          <div class="footer"><p>© ${new Date().getFullYear()} Patient EMR System</p></div>
+        </div>
+      </body>
+      </html>
+    `,
+    text: `Hi ${firstName},\n\nYou've been invited to join Patient EMR as ${roleLabel}.\nAccept your invitation here:\n${inviteUrl}\n\nThis link works once and expires in ${expiresInHours} hours.`,
   }),
 };

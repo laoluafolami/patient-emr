@@ -3,48 +3,57 @@ import React, { useEffect, useRef, useState } from 'react';
 const steps = [
   {
     number: '01',
-    title: 'Admin Creates Accounts',
-    description: 'The system administrator creates user accounts and assigns roles — Patient, Nurse, Doctor, or Admin. Credentials are automatically emailed to each user.',
-    icon: '👤',
-    color: 'from-orange-500 to-amber-400',
-    detail: 'Secure admin-only provisioning ensures no unauthorized access. Every account is tracked with creation timestamps and audit logs.',
-    tags: ['Admin Portal', 'Role Assignment', 'Email Credentials'],
+    title: 'Front Desk Checks Patient In',
+    description: 'Reception registers a walk-in or checks in a booked appointment — capturing HMO or insurance details and opening a live visit for the patient.',
+    icon: '🛎️',
+    color: 'from-sky-500 to-blue-400',
+    detail: 'One visit record follows the patient through every stage, starting as WAITING the moment they arrive.',
+    tags: ['Front Desk', 'HMO Capture', 'Visit · WAITING'],
   },
   {
     number: '02',
-    title: 'Users Sign In Securely',
-    description: 'Users log in with their email and password through a single, unified URL. The system automatically routes each user to their role-specific dashboard.',
-    icon: '🔐',
-    color: 'from-primary-500 to-blue-400',
-    detail: 'JWT-based authentication with 8-hour sessions, single-session enforcement, and automatic expiry protection.',
-    tags: ['Single URL', 'JWT Auth', 'Role Routing'],
+    title: 'Nursing Station Records Vitals',
+    description: 'The patient moves to the nursing station, where a nurse records temperature, blood pressure, pulse, respiration, SpO₂ and weight from the triage queue.',
+    icon: '🩺',
+    color: 'from-emerald-500 to-teal-400',
+    detail: 'Vitals are stored against the visit, so the doctor sees them the moment the patient is assigned.',
+    tags: ['Triage Queue', 'Vitals', 'Visit · TRIAGED'],
   },
   {
     number: '03',
-    title: 'Nurses Prepare Patient Data',
-    description: 'Nurses record vital signs and enter patient information before consultations, giving doctors a complete picture before they even enter the room.',
+    title: 'Front Desk Assigns the Doctor',
+    description: 'The patient returns to reception. The front desk picks the doctor and tells the patient where to go — the patient appears instantly in that doctor’s clinic queue.',
     icon: '📋',
-    color: 'from-emerald-500 to-teal-400',
-    detail: 'Structured forms for vitals (temperature, BP, heart rate, respiratory rate) with validation and instant doctor visibility.',
-    tags: ['Vital Signs', 'Patient Records', 'Doctor Handoff'],
+    color: 'from-sky-500 to-blue-400',
+    detail: 'Only triaged patients can be assigned, so nobody reaches a doctor without their vitals recorded.',
+    tags: ['Assign Doctor', 'Reception', 'Visit · ASSIGNED'],
   },
   {
     number: '04',
-    title: 'Doctors Conduct Consultations',
-    description: 'Doctors review patient history, conduct consultations with auto-saving notes, write clinical reports, issue prescriptions, and upload lab results.',
-    icon: '🩺',
+    title: 'Doctor Consults & Orders Tests',
+    description: 'The doctor opens the visit, reviews the triage vitals, documents notes that auto-save, and — where needed — orders lab tests with a sample type and sends the patient to the laboratory.',
+    icon: '👨‍⚕️',
     color: 'from-purple-500 to-indigo-400',
-    detail: 'Auto-save every 30 seconds prevents data loss. Complete patient history visible during every consultation.',
-    tags: ['Auto-Save', 'Lab Results', 'Prescriptions'],
+    detail: 'Every order carries its tests, sample type and clinical notes; the visit moves to IN LAB while the lab works.',
+    tags: ['Auto-Save', 'Lab Orders', 'Visit · IN LAB'],
   },
   {
     number: '05',
-    title: 'Patients Stay Informed',
-    description: 'Patients receive real-time updates — new lab results, prescriptions, and messages from their doctors — all in their personal health dashboard.',
-    icon: '💚',
+    title: 'Lab Receives Patient & Runs Tests',
+    description: 'The order lands on the laboratory bench. The technician records the sample type, marks the sample collected, enters a result for each test, and can attach a scanned or digital report.',
+    icon: '🧪',
+    color: 'from-fuchsia-500 to-pink-400',
+    detail: 'When every test has a result, the order becomes RESULT READY and the visit returns to the doctor for review.',
+    tags: ['Lab Bench', 'Results & Attachments', 'Visit · AWAITING REVIEW'],
+  },
+  {
+    number: '06',
+    title: 'Doctor Reviews Results & Closes Visit',
+    description: 'Completed results flow back to the ordering doctor, who reviews each value with the patient, then signs the consultation and completes the visit.',
+    icon: '🔬',
     color: 'from-secondary-500 to-green-400',
-    detail: 'Patients can book appointments, track their health history, and communicate with their care team from any device.',
-    tags: ['Real-time Updates', 'Appointment Booking', 'Health Tracking'],
+    detail: 'Diagnosis, prescription and reviewed lab results are saved together — the visit closes as COMPLETED with a full audit trail.',
+    tags: ['Results Review', 'One-Tap Sign-off', 'Visit · COMPLETED'],
   },
 ];
 
@@ -92,11 +101,11 @@ export const HowItWorksSection: React.FC = () => {
             How It <span className="gradient-text">Works</span>
           </h2>
           <p className="text-lg text-neutral-600 dark:text-neutral-400 max-w-2xl mx-auto">
-            From account creation to patient care — a smooth, connected workflow that keeps everyone in sync.
+            From front-desk check-in to reviewed lab results — six connected steps that keep every role in sync.
           </p>
         </div>
 
-        <div className="grid lg:grid-cols-5 gap-4 mb-12">
+        <div className="grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-12">
           {steps.map((step, i) => (
             <button
               key={step.number}

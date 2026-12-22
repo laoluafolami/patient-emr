@@ -21,6 +21,12 @@ export const DashboardRedirect: React.FC = () => {
         case 'DOCTOR': navigate('/doctor/dashboard', { replace: true }); break;
         case 'NURSE': navigate('/nurse/dashboard', { replace: true }); break;
         case 'ADMIN': navigate('/admin/dashboard', { replace: true }); break;
+        case 'FRONT_DESK': navigate('/frontdesk/queue', { replace: true }); break;
+        case 'LAB_TECHNICIAN': navigate('/lab/bench', { replace: true }); break;
+        case 'ACCOUNTS': navigate('/accounts/billing', { replace: true }); break;
+        case 'PHARMACIST': navigate('/pharmacy/queue', { replace: true }); break;
+        case 'PLATFORM_OWNER':
+        case 'PLATFORM_SUPPORT': navigate('/platform', { replace: true }); break;
         default: navigate('/login', { replace: true });
       }
     }

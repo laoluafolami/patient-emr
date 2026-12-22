@@ -7,6 +7,9 @@ import { generateSecureToken } from '../utils/jwt';
 import { sendEmail, emailTemplates } from '../utils/email';
 import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
+import { nextPatientId } from '../utils/patientId';
+import { assertWithinPlanLimit } from '../utils/subscription';
+import { findAccountByEmail, isUniqueViolation } from '../utils/accountLookup';
 
 /**
  * POST /api/users
@@ -32,15 +35,13 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
       throw new ApiError(400, lastNameValidation.message || 'Invalid last name.');
     }
 
-    const validRoles = ['PATIENT', 'NURSE', 'DOCTOR', 'ADMIN'];
+    const validRoles = ['PATIENT', 'NURSE', 'DOCTOR', 'ADMIN', 'FRONT_DESK', 'LAB_TECHNICIAN', 'PHARMACIST', 'ACCOUNTS'];
     if (!role || !validRoles.includes(role.toUpperCase())) {
-      throw new ApiError(400, 'Invalid role. Must be PATIENT, NURSE, DOCTOR, or ADMIN.');
+      throw new ApiError(400, 'Invalid role. Must be PATIENT, NURSE, DOCTOR, ADMIN, FRONT_DESK, LAB_TECHNICIAN, PHARMACIST, or ACCOUNTS.');
     }
 
-    // Check if email already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email: email.trim().toLowerCase() },
-    });
+    // Check if email already exists (across every clinic — emails are globally unique)
+    const existingUser = await findAccountByEmail(email.trim().toLowerCase());
 
     if (existingUser) {
       throw new ApiError(409, 'An account with this email address already exists.');
@@ -50,8 +51,13 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
     const tempPassword = generateSecureToken().substring(0, 12) + 'A1!';
     const hashedPassword = await bcrypt.hash(tempPassword, 12);
 
-    // Create user with role-specific profile
+    // Seat and patient limits come from the clinic's subscription plan.
     const normalizedRole = role.toUpperCase() as PrismaUserRole;
+    await assertWithinPlanLimit(
+      req.user!.organisationId,
+      normalizedRole === PrismaUserRole.PATIENT ? 'PATIENT' : normalizedRole === PrismaUserRole.DOCTOR ? 'DOCTOR' : 'STAFF'
+    );
+    const patientChartId = normalizedRole === PrismaUserRole.PATIENT ? await nextPatientId() : null;
 
     const user = await prisma.user.create({
       data: {
@@ -65,7 +71,7 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
         createdBy: req.user?.userId,
         // Create role-specific profile
         ...(normalizedRole === PrismaUserRole.PATIENT && {
-          patientProfile: { create: {} },
+          patientProfile: { create: { patientId: patientChartId! } },
         }),
         ...(normalizedRole === PrismaUserRole.DOCTOR && {
           doctorProfile: { create: {} },
@@ -83,6 +89,9 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
         status: true,
         createdAt: true,
       },
+    }).catch((error: unknown) => {
+      if (isUniqueViolation(error)) throw new ApiError(409, 'An account with this email address already exists.');
+      throw error;
     });
 
     // Send welcome email with credentials
@@ -160,6 +169,7 @@ export const getUsers = async (req: Request, res: Response, next: NextFunction):
           phone: true,
           createdAt: true,
           createdBy: true,
+          mfaEnabled: true,
         },
         orderBy: { createdAt: 'desc' },
         skip: offset,
@@ -192,6 +202,10 @@ export const getUsers = async (req: Request, res: Response, next: NextFunction):
 export const getUserById = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { id } = req.params;
+
+    if (req.user?.role !== 'ADMIN' && req.user?.userId !== id) {
+      throw new ApiError(403, 'You can only view your own profile.');
+    }
 
     const user = await prisma.user.findUnique({
       where: { id },
@@ -229,6 +243,14 @@ export const updateUser = async (req: Request, res: Response, next: NextFunction
   try {
     const { id } = req.params;
     const { firstName, lastName, phone, dateOfBirth, status } = req.body;
+
+    const isAdmin = req.user?.role === 'ADMIN';
+    if (!isAdmin && req.user?.userId !== id) {
+      throw new ApiError(403, 'You can only update your own profile.');
+    }
+    if (status && !isAdmin) {
+      throw new ApiError(403, 'Only administrators can change account status.');
+    }
 
     const user = await prisma.user.findUnique({ where: { id } });
     if (!user) {
@@ -321,6 +343,38 @@ export const adminResetPassword = async (req: Request, res: Response, next: Next
     res.status(200).json({
       success: true,
       message: `Password reset successfully. New credentials have been sent to ${user.email}.`,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/users/:id/reset-mfa
+ * Admin escape hatch when a staff member loses their authenticator device and recovery codes.
+ * Turns MFA off for that account; the user can enrol a new device after signing in.
+ */
+export const adminResetMfa = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, email: true, firstName: true, lastName: true, mfaEnabled: true } });
+    if (!user) {
+      throw new ApiError(404, 'User not found.');
+    }
+    if (!user.mfaEnabled) {
+      throw new ApiError(400, 'Two-factor authentication is not enabled for this user.');
+    }
+
+    await prisma.$transaction([
+      prisma.user.update({ where: { id }, data: { mfaEnabled: false, mfaSecret: null, mfaPendingSecret: null } }),
+      prisma.mfaRecoveryCode.deleteMany({ where: { userId: id } }),
+    ]);
+
+    await logActivity(req.user?.userId, 'ADMIN_MFA_RESET', 'users', id, { targetEmail: user.email }, req);
+
+    res.status(200).json({
+      success: true,
+      message: `Two-factor authentication has been reset for ${user.firstName} ${user.lastName}. They can set up a new authenticator after signing in.`,
     });
   } catch (error) {
     next(error);

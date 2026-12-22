@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -127,7 +127,12 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onClose 
 export const useToast = () => {
   const [toasts, setToasts] = useState<Array<{ id: string; type: ToastType; message: string }>>([]);
 
-  const addToast = (message: string, type: ToastType = 'info', duration?: number) => {
+  const removeToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((toast) => toast.id !== id));
+  }, []);
+
+  // Stable identities so callers can safely list these in effect dependency arrays.
+  const addToast = useCallback((message: string, type: ToastType = 'info', duration?: number) => {
     const id = Math.random().toString(36).substr(2, 9);
     setToasts((prev) => [...prev, { id, type, message }]);
 
@@ -138,18 +143,14 @@ export const useToast = () => {
     }
 
     return id;
-  };
+  }, [removeToast]);
 
-  const removeToast = (id: string) => {
-    setToasts((prev) => prev.filter((toast) => toast.id !== id));
-  };
+  const success = useCallback((message: string, duration?: number) => addToast(message, 'success', duration), [addToast]);
+  const error = useCallback((message: string, duration?: number) => addToast(message, 'error', duration), [addToast]);
+  const warning = useCallback((message: string, duration?: number) => addToast(message, 'warning', duration), [addToast]);
+  const info = useCallback((message: string, duration?: number) => addToast(message, 'info', duration), [addToast]);
 
-  const success = (message: string, duration?: number) => addToast(message, 'success', duration);
-  const error = (message: string, duration?: number) => addToast(message, 'error', duration);
-  const warning = (message: string, duration?: number) => addToast(message, 'warning', duration);
-  const info = (message: string, duration?: number) => addToast(message, 'info', duration);
-
-  return {
+  return useMemo(() => ({
     toasts,
     addToast,
     removeToast,
@@ -157,5 +158,5 @@ export const useToast = () => {
     error,
     warning,
     info,
-  };
+  }), [toasts, addToast, removeToast, success, error, warning, info]);
 };

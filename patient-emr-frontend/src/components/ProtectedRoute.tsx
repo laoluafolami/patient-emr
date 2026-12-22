@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
-  allowedRoles?: Array<'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN'>;
+  allowedRoles?: Array<'PATIENT' | 'NURSE' | 'DOCTOR' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN' | 'ACCOUNTS' | 'PHARMACIST' | 'PLATFORM_OWNER' | 'PLATFORM_SUPPORT'>;
 }
 
 // Full-screen loading spinner
@@ -40,6 +40,12 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowe
       DOCTOR: '/doctor/dashboard',
       NURSE: '/nurse/dashboard',
       ADMIN: '/admin/dashboard',
+      FRONT_DESK: '/frontdesk/queue',
+      LAB_TECHNICIAN: '/lab/bench',
+      ACCOUNTS: '/accounts/billing',
+      PHARMACIST: '/pharmacy/queue',
+      PLATFORM_OWNER: '/platform',
+      PLATFORM_SUPPORT: '/platform',
     };
     return <Navigate to={roleRoutes[user.role] || '/dashboard'} replace />;
   }

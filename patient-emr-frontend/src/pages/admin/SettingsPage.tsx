@@ -1,71 +1,30 @@
-﻿import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useReducedMotion } from 'framer-motion';
+import { useApi } from '../../hooks/useApi';
+import { SystemMonitorData, SystemSettingValues, apiMessage, organisationService, settingsService, systemService } from '../../services/emrService';
+import { useToast, ToastContainer } from '../../components/Toast';
+import { AnimatePresence, ErrorPanel, motion, PageLoader, PageTransition, Reveal } from '../../components/motion';
 
-interface Settings {
-  appointmentDuration: number;
-  maxPerDay: number;
-  advanceBookingDays: number;
-  sessionTimeout: number;
-  maxLoginAttempts: number;
-  passwordExpiryDays: number;
-  require2FA: boolean;
-  emailNotifications: boolean;
-  appointmentReminders: boolean;
-  labResultAlerts: boolean;
-  systemAlerts: boolean;
-  labResultsRetention: number;
-  activityLogsRetention: number;
-  backupFrequency: string;
-}
+type NumericKey = Exclude<keyof SystemSettingValues, 'allowDoctorBillingView' | 'allowFrontDeskBillingView'>;
 
-const DEFAULT_SETTINGS: Settings = {
-  appointmentDuration: 30,
-  maxPerDay: 20,
-  advanceBookingDays: 30,
-  sessionTimeout: 60,
-  maxLoginAttempts: 5,
-  passwordExpiryDays: 90,
-  require2FA: false,
-  emailNotifications: true,
-  appointmentReminders: true,
-  labResultAlerts: true,
-  systemAlerts: true,
-  labResultsRetention: 7,
-  activityLogsRetention: 90,
-  backupFrequency: 'daily',
+const FIELDS: Record<NumericKey, { label: string; hint: string; unit: string; min: number; max: number }> = {
+  appointmentDuration: { label: 'Appointment Duration', hint: 'Default length of a booking and slot spacing', unit: 'min', min: 5, max: 240 },
+  maxPerDay: { label: 'Max Appointments per Day', hint: 'Daily booking cap per doctor', unit: 'per day', min: 1, max: 200 },
+  advanceBookingDays: { label: 'Advance Booking Window', hint: 'How far ahead patients may book', unit: 'days', min: 1, max: 365 },
+  sessionTimeout: { label: 'Session Timeout', hint: 'Users are signed out after this much inactivity', unit: 'min', min: 5, max: 720 },
+  maxLoginAttempts: { label: 'Max Failed Login Attempts', hint: 'Account locks for 15 minutes after this many failures', unit: 'attempts', min: 1, max: 20 },
 };
 
-const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }> = ({
-  checked,
-  onChange,
-  disabled,
+const SectionCard: React.FC<{ title: string; description: string; icon: string; gradient: string; children: React.ReactNode }> = ({
+  title,
+  description,
+  icon,
+  gradient,
+  children,
 }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    disabled={disabled}
-    onClick={() => onChange(!checked)}
-    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-orange-500/40 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${
-      checked ? 'bg-orange-500' : 'bg-neutral-300 dark:bg-neutral-600'
-    }`}
-  >
-    <span
-      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-md transition-transform duration-200 ${
-        checked ? 'translate-x-6' : 'translate-x-1'
-      }`}
-    />
-  </button>
-);
-
-const SectionCard: React.FC<{
-  title: string;
-  description: string;
-  icon: string;
-  children: React.ReactNode;
-}> = ({ title, description, icon, children }) => (
   <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-6 shadow-elevation-1">
     <div className="flex items-start gap-3 mb-5">
-      <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500 to-amber-400 flex items-center justify-center text-white text-lg flex-shrink-0">
+      <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${gradient} flex items-center justify-center text-white text-lg flex-shrink-0`}>
         {icon}
       </div>
       <div>
@@ -77,306 +36,386 @@ const SectionCard: React.FC<{
   </div>
 );
 
-const FieldRow: React.FC<{ label: string; hint?: string; children: React.ReactNode }> = ({
-  label,
-  hint,
-  children,
-}) => (
+const NumberRow: React.FC<{
+  field: NumericKey;
+  value: number;
+  onChange: (key: NumericKey, value: number) => void;
+  last?: boolean;
+}> = ({ field, value, onChange, last }) => {
+  const meta = FIELDS[field];
+  const invalid = value < meta.min || value > meta.max;
+  return (
+    <>
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{meta.label}</p>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{meta.hint}</p>
+          <AnimatePresence>
+            {invalid && (
+              <motion.p
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="text-xs font-medium text-rose-600 dark:text-rose-400 mt-1"
+              >
+                Enter a value between {meta.min} and {meta.max}.
+              </motion.p>
+            )}
+          </AnimatePresence>
+        </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <input
+            type="number"
+            min={meta.min}
+            max={meta.max}
+            value={Number.isNaN(value) ? '' : value}
+            onChange={(e) => onChange(field, e.target.value === '' ? NaN : Number(e.target.value))}
+            className={`w-24 px-3 py-2 rounded-xl border bg-neutral-50 dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 focus:border-orange-400 transition-all text-right ${
+              invalid ? 'border-rose-400 dark:border-rose-500' : 'border-neutral-200 dark:border-neutral-700'
+            }`}
+          />
+          <span className="text-sm text-neutral-500 dark:text-neutral-400 w-16">{meta.unit}</span>
+        </div>
+      </div>
+      {!last && <div className="border-t border-neutral-100 dark:border-neutral-800" />}
+    </>
+  );
+};
+
+const ToggleRow: React.FC<{
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: string;
+  hint: string;
+}> = ({ checked, onChange, label, hint }) => (
   <div className="flex items-center justify-between gap-4">
     <div className="flex-1 min-w-0">
       <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{label}</p>
-      {hint && <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{hint}</p>}
+      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{hint}</p>
     </div>
-    <div className="flex-shrink-0">{children}</div>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`relative w-12 h-6 rounded-full flex-shrink-0 transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+        checked ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
+      }`}
+    >
+      <motion.span
+        animate={{ x: checked ? 24 : 0 }}
+        transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+        className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-elevation-1"
+      />
+    </button>
   </div>
 );
 
-const Divider = () => <div className="border-t border-neutral-100 dark:border-neutral-800" />;
+const formatGeneratedAt = (iso?: string): string => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
 
-const selCls =
-  'px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 focus:border-orange-400 transition-all';
-
-const numCls =
-  'w-24 px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 focus:border-orange-400 transition-all text-right';
 export const SettingsPage: React.FC = () => {
-  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
-  const [saved, setSaved] = useState<Settings>(DEFAULT_SETTINGS);
+  const reduce = useReducedMotion();
+  const toast = useToast();
+  const { data, loading, error, reload } = useApi<SystemSettingValues>(() => settingsService.get(), []);
+  const monitorApi = useApi<SystemMonitorData>(() => systemService.monitor(), []);
+  const monitor = monitorApi.data;
+
+  const [settings, setSettings] = useState<SystemSettingValues | null>(null);
+  const [saved, setSaved] = useState<SystemSettingValues | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
-  const isDirty = JSON.stringify(settings) !== JSON.stringify(saved);
+  const [orgName, setOrgName] = useState('');
+  const [savedOrgName, setSavedOrgName] = useState('');
+  const [orgState, setOrgState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
-  const set = <K extends keyof Settings>(key: K, value: Settings[K]) =>
-    setSettings((prev) => ({ ...prev, [key]: value }));
+  useEffect(() => {
+    let cancelled = false;
+    organisationService.get()
+      .then((org) => { if (!cancelled) { setOrgName(org.name); setSavedOrgName(org.name); } })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
-  const handleSave = async () => {
-    setSaveState('saving');
-    await new Promise((r) => setTimeout(r, 1400));
-    setSaved(settings);
-    setSaveState('saved');
-    setTimeout(() => setSaveState('idle'), 2500);
+  const orgDirty = orgName.trim() !== savedOrgName && orgName.trim().length >= 2;
+  const handleSaveOrg = async () => {
+    if (!orgDirty || orgState === 'saving') return;
+    setOrgState('saving');
+    try {
+      const res = await organisationService.update(orgName.trim());
+      setOrgName(res.data.organisation.name);
+      setSavedOrgName(res.data.organisation.name);
+      setOrgState('saved');
+      toast.success('Clinic profile updated.');
+      window.setTimeout(() => setOrgState('idle'), 2500);
+    } catch (err) {
+      setOrgState('idle');
+      toast.error(apiMessage(err, 'Failed to update the clinic profile.'));
+    }
   };
 
-  const handleDiscard = () => setSettings(saved);
+  useEffect(() => {
+    if (data) {
+      setSettings(data);
+      setSaved(data);
+    }
+  }, [data]);
+
+  const isDirty = useMemo(
+    () => !!settings && !!saved && JSON.stringify(settings) !== JSON.stringify(saved),
+    [settings, saved],
+  );
+
+  const hasInvalid = !!settings && (Object.keys(FIELDS) as NumericKey[]).some((k) => {
+    const v = settings[k];
+    return !Number.isFinite(v) || v < FIELDS[k].min || v > FIELDS[k].max;
+  });
+
+  const setField = (key: NumericKey, value: number) =>
+    setSettings((prev) => (prev ? { ...prev, [key]: value } : prev));
+
+  const setDoctorBilling = (value: boolean) =>
+    setSettings((prev) => (prev ? { ...prev, allowDoctorBillingView: value } : prev));
+
+  const setFrontDeskBilling = (value: boolean) =>
+    setSettings((prev) => (prev ? { ...prev, allowFrontDeskBillingView: value } : prev));
+
+  const handleSave = async () => {
+    if (!settings || !isDirty || hasInvalid || saveState === 'saving') return;
+    setSaveState('saving');
+    try {
+      const res = await settingsService.update(settings);
+      const fresh = res?.data?.settings ?? settings;
+      setSettings(fresh);
+      setSaved(fresh);
+      setSaveState('saved');
+      toast.success(res?.message || 'Settings saved successfully.');
+      window.setTimeout(() => setSaveState('idle'), 2500);
+      void reload();
+    } catch (err) {
+      setSaveState('idle');
+      toast.error(apiMessage(err, 'Failed to save settings.'));
+    }
+  };
+
+  const handleDiscard = () => {
+    if (saved) setSettings(saved);
+  };
+
+  if (loading && !data) {
+    return (
+      <PageTransition>
+        <PageLoader label="Loading system settings…" />
+      </PageTransition>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <PageTransition>
+        <ErrorPanel message={error} onRetry={() => { void reload(); }} />
+      </PageTransition>
+    );
+  }
+
+  if (!settings) return null;
+
+  const metrics = monitor?.metrics ?? {};
+  const systemInfo = [
+    { label: 'API Status', value: monitor?.overall ?? '—' },
+    { label: 'Environment', value: process.env.NODE_ENV || '—' },
+    { label: 'Database', value: String(metrics.databaseVersion || '—') },
+    { label: 'Node Runtime', value: String(metrics.nodeVersion || '—') },
+    { label: 'Platform', value: String(metrics.platform || '—') },
+    { label: 'Database Size', value: String(metrics.dbSize || '—') },
+    { label: 'Last Health Check', value: formatGeneratedAt(monitor?.generatedAt) },
+  ];
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <PageTransition className="space-y-6">
       {/* Header */}
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-orange-500 to-amber-400 p-6 text-white shadow-elevation-3">
-        <div className="absolute -top-8 -right-8 w-40 h-40 rounded-full bg-white/10 blur-2xl" />
+        <motion.div
+          className="absolute -top-8 -right-8 w-40 h-40 rounded-full bg-white/10 blur-2xl"
+          animate={reduce ? undefined : { scale: [1, 1.15, 1], opacity: [0.7, 1, 0.7] }}
+          transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
+        />
         <div className="relative flex items-center justify-between flex-wrap gap-4">
           <div>
             <p className="text-orange-100 text-sm font-medium mb-1">Admin Portal ⚙️</p>
             <h1 className="text-2xl font-bold font-headline">System Settings</h1>
-            <p className="text-orange-100 text-sm mt-1">Configure platform-wide behaviour and policies</p>
+            <p className="text-orange-100 text-sm mt-1">Booking and security rules the server enforces immediately</p>
           </div>
           <div className="flex items-center gap-3">
-            {isDirty && (
-              <>
-                <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/20 text-xs font-semibold">
-                  <span className="w-2 h-2 rounded-full bg-yellow-300 animate-pulse" />
-                  Unsaved changes
-                </span>
-                <button
-                  onClick={handleDiscard}
-                  className="px-3 py-2 rounded-xl text-sm font-semibold text-white/80 hover:text-white hover:bg-white/10 transition-all"
+            <AnimatePresence>
+              {isDirty && (
+                <motion.div
+                  key="unsaved-header"
+                  initial={reduce ? false : { opacity: 0, x: 12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={reduce ? undefined : { opacity: 0, x: 12 }}
+                  className="flex items-center gap-3"
                 >
-                  Discard
-                </button>
-              </>
-            )}
+                  <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/20 text-xs font-semibold">
+                    <span className={`w-2 h-2 rounded-full bg-yellow-300 ${reduce ? '' : 'animate-pulse'}`} />
+                    Unsaved changes
+                  </span>
+                  <button
+                    onClick={handleDiscard}
+                    className="px-3 py-2 rounded-xl text-sm font-semibold text-white/80 hover:text-white hover:bg-white/10 transition-all"
+                  >
+                    Discard
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
             <button
               onClick={handleSave}
-              disabled={saveState === 'saving' || !isDirty}
+              disabled={saveState === 'saving' || !isDirty || hasInvalid}
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-orange-600 bg-white hover:bg-orange-50 shadow-elevation-2 transition-all hover:scale-[1.03] disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              {saveState === 'saving' ? (
-                <>
-                  <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  Saving...
-                </>
-              ) : saveState === 'saved' ? (
-                <>
-                  <svg className="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                  </svg>
-                  Saved!
-                </>
-              ) : (
-                <>
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" />
-                  </svg>
-                  Save Changes
-                </>
-              )}
+              {saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved ✓' : 'Save Changes'}
             </button>
           </div>
         </div>
       </div>
-      {/* Appointment Settings */}
-      <SectionCard title="Appointment Settings" description="Control scheduling rules and booking windows" icon="📅">
-        <FieldRow label="Default Duration" hint="Duration applied to new appointments">
-          <select value={settings.appointmentDuration} onChange={(e) => set('appointmentDuration', Number(e.target.value))} className={selCls}>
-            <option value={15}>15 minutes</option>
-            <option value={30}>30 minutes</option>
-            <option value={45}>45 minutes</option>
-            <option value={60}>60 minutes</option>
-          </select>
-        </FieldRow>
-        <Divider />
-        <FieldRow label="Max Appointments Per Day" hint="Per doctor, per calendar day">
-          <input
-            type="number"
-            min={1}
-            max={100}
-            value={settings.maxPerDay}
-            onChange={(e) => set('maxPerDay', Number(e.target.value))}
-            className={numCls}
-          />
-        </FieldRow>
-        <Divider />
-        <FieldRow label="Advance Booking Window" hint="How many days ahead patients can book">
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              min={1}
-              max={365}
-              value={settings.advanceBookingDays}
-              onChange={(e) => set('advanceBookingDays', Number(e.target.value))}
-              className={numCls}
-            />
-            <span className="text-sm text-neutral-500 dark:text-neutral-400">days</span>
-          </div>
-        </FieldRow>
-      </SectionCard>
 
-      {/* Security Settings */}
-      <SectionCard title="Security Settings" description="Authentication and access control policies" icon="🔐">
-        <FieldRow label="Session Timeout" hint="Idle time before automatic logout">
-          <select value={settings.sessionTimeout} onChange={(e) => set('sessionTimeout', Number(e.target.value))} className={selCls}>
-            <option value={15}>15 minutes</option>
-            <option value={30}>30 minutes</option>
-            <option value={60}>60 minutes</option>
-            <option value={120}>2 hours</option>
-            <option value={480}>8 hours</option>
-          </select>
-        </FieldRow>
-        <Divider />
-        <FieldRow label="Max Login Attempts" hint="Account locks after this many failures">
-          <input
-            type="number"
-            min={1}
-            max={20}
-            value={settings.maxLoginAttempts}
-            onChange={(e) => set('maxLoginAttempts', Number(e.target.value))}
-            className={numCls}
-          />
-        </FieldRow>
-        <Divider />
-        <FieldRow label="Password Expiry" hint="Days before users must change password">
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              min={0}
-              max={365}
-              value={settings.passwordExpiryDays}
-              onChange={(e) => set('passwordExpiryDays', Number(e.target.value))}
-              className={numCls}
-            />
-            <span className="text-sm text-neutral-500 dark:text-neutral-400">days</span>
-          </div>
-        </FieldRow>
-        <Divider />
-        <FieldRow label="Require Two-Factor Authentication" hint="Enforce 2FA for all staff accounts">
-          <Toggle checked={settings.require2FA} onChange={(v) => set('require2FA', v)} />
-        </FieldRow>
-      </SectionCard>
-      {/* Notification Settings */}
-      <SectionCard title="Notification Settings" description="Control which alerts and emails are sent" icon="��">
-        <FieldRow label="Email Notifications" hint="Send transactional emails to users">
-          <Toggle checked={settings.emailNotifications} onChange={(v) => set('emailNotifications', v)} />
-        </FieldRow>
-        <Divider />
-        <FieldRow label="Appointment Reminders" hint="Remind patients 24h before appointments">
-          <Toggle
-            checked={settings.appointmentReminders}
-            onChange={(v) => set('appointmentReminders', v)}
-            disabled={!settings.emailNotifications}
-          />
-        </FieldRow>
-        <Divider />
-        <FieldRow label="Lab Result Alerts" hint="Notify patients when results are ready">
-          <Toggle
-            checked={settings.labResultAlerts}
-            onChange={(v) => set('labResultAlerts', v)}
-            disabled={!settings.emailNotifications}
-          />
-        </FieldRow>
-        <Divider />
-        <FieldRow label="System Alerts" hint="Critical system events sent to admins">
-          <Toggle checked={settings.systemAlerts} onChange={(v) => set('systemAlerts', v)} />
-        </FieldRow>
-      </SectionCard>
-
-      {/* Data Retention */}
-      <SectionCard title="Data Retention" description="How long records are kept before archiving" icon="🗂️">
-        <FieldRow label="Lab Results Retention" hint="Years to retain lab result records">
-          <select value={settings.labResultsRetention} onChange={(e) => set('labResultsRetention', Number(e.target.value))} className={selCls}>
-            <option value={3}>3 years</option>
-            <option value={5}>5 years</option>
-            <option value={7}>7 years</option>
-            <option value={10}>10 years</option>
-          </select>
-        </FieldRow>
-        <Divider />
-        <FieldRow label="Activity Logs Retention" hint="Days to keep audit log entries">
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              min={30}
-              max={365}
-              value={settings.activityLogsRetention}
-              onChange={(e) => set('activityLogsRetention', Number(e.target.value))}
-              className={numCls}
-            />
-            <span className="text-sm text-neutral-500 dark:text-neutral-400">days</span>
-          </div>
-        </FieldRow>
-        <Divider />
-        <FieldRow label="Backup Frequency" hint="How often automated backups run">
-          <select value={settings.backupFrequency} onChange={(e) => set('backupFrequency', e.target.value)} className={selCls}>
-            <option value="hourly">Hourly</option>
-            <option value="daily">Daily</option>
-            <option value="weekly">Weekly</option>
-          </select>
-        </FieldRow>
-      </SectionCard>
-      {/* System Information */}
-      <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-6 shadow-elevation-1">
-        <div className="flex items-start gap-3 mb-5">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-neutral-400 to-neutral-500 flex items-center justify-center text-white text-lg flex-shrink-0">
-            ℹ️
-          </div>
-          <div>
-            <h3 className="font-bold text-neutral-900 dark:text-white">System Information</h3>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">Read-only environment details</p>
-          </div>
-        </div>
-        <div className="grid sm:grid-cols-2 gap-4">
-          {[
-            { label: 'App Version',  value: 'v1.0.0' },
-            { label: 'Environment', value: 'Production' },
-            { label: 'Database',    value: 'PostgreSQL 15.4' },
-            { label: 'Last Backup', value: 'Dec 15, 2024 03:00 AM' },
-          ].map((item) => (
-            <div
-              key={item.label}
-              className="flex items-center justify-between p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-100 dark:border-neutral-700"
+      <Reveal delay={0.02}>
+        <SectionCard title="Clinic Profile" description="The name shown across this workspace for your clinic" icon="🏥" gradient="from-teal-500 to-emerald-400">
+          <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+            <label className="flex-1">
+              <span className="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-1.5">Clinic name</span>
+              <input
+                type="text"
+                value={orgName}
+                maxLength={120}
+                onChange={(e) => setOrgName(e.target.value)}
+                placeholder="e.g. MediCore Clinic"
+                className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-sm text-neutral-900 dark:text-white focus:ring-2 focus:ring-teal-400 focus:border-transparent outline-none transition-all"
+              />
+            </label>
+            <button
+              onClick={handleSaveOrg}
+              disabled={!orgDirty || orgState === 'saving'}
+              className="px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 shadow-elevation-2 transition-all hover:scale-[1.03] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
             >
-              <span className="text-sm text-neutral-500 dark:text-neutral-400">{item.label}</span>
-              <span className="text-sm font-semibold font-mono text-neutral-700 dark:text-neutral-300">{item.value}</span>
+              {orgState === 'saving' ? 'Saving...' : orgState === 'saved' ? 'Saved ✓' : 'Update Clinic'}
+            </button>
+          </div>
+        </SectionCard>
+      </Reveal>
+
+      <div className="grid lg:grid-cols-2 gap-6">
+        <Reveal delay={0.05}>
+          <SectionCard title="Clinic & Appointments" description="Applied to new bookings and slot availability" icon="📅" gradient="from-orange-500 to-amber-400">
+            <NumberRow field="appointmentDuration" value={settings.appointmentDuration} onChange={setField} />
+            <NumberRow field="maxPerDay" value={settings.maxPerDay} onChange={setField} />
+            <NumberRow field="advanceBookingDays" value={settings.advanceBookingDays} onChange={setField} last />
+          </SectionCard>
+        </Reveal>
+
+        <Reveal delay={0.12}>
+          <SectionCard title="Security" description="Applied to logins and active sessions" icon="🛡️" gradient="from-rose-500 to-orange-400">
+            <NumberRow field="sessionTimeout" value={settings.sessionTimeout} onChange={setField} />
+            <NumberRow field="maxLoginAttempts" value={settings.maxLoginAttempts} onChange={setField} last />
+          </SectionCard>
+        </Reveal>
+
+        <Reveal delay={0.18} className="lg:col-span-2">
+          <SectionCard
+            title="Billing Visibility"
+            description="Controls whether doctors and front desk can open invoices, payments and HMO claims"
+            icon="💳"
+            gradient="from-emerald-500 to-teal-400"
+          >
+            <ToggleRow
+              checked={settings.allowDoctorBillingView}
+              onChange={setDoctorBilling}
+              label="Allow doctors to view billing"
+              hint="Off by default. Billing belongs to the Accounts department; turn this on only if doctors need to see invoices, payments and claims."
+            />
+            <div className="mt-5 pt-5 border-t border-neutral-100 dark:border-neutral-800">
+              <ToggleRow
+                checked={settings.allowFrontDeskBillingView}
+                onChange={setFrontDeskBilling}
+                label="Allow front desk to view billing"
+                hint="Off by default. Turn this on when the front desk needs to raise invoices and collect payments; Accounts keeps ownership of claims, settlement and voids."
+              />
             </div>
-          ))}
-        </div>
+          </SectionCard>
+        </Reveal>
       </div>
+
+      {/* System Information */}
+      <Reveal delay={0.18}>
+        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 p-6 shadow-elevation-1">
+          <div className="flex items-start gap-3 mb-5">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-neutral-400 to-neutral-500 flex items-center justify-center text-white text-lg flex-shrink-0">
+              ℹ️
+            </div>
+            <div>
+              <h3 className="font-bold text-neutral-900 dark:text-white">System Information</h3>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">Read-only environment details</p>
+            </div>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-4">
+            {systemInfo.map((item) => (
+              <div
+                key={item.label}
+                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-100 dark:border-neutral-700"
+              >
+                <span className="text-sm text-neutral-500 dark:text-neutral-400">{item.label}</span>
+                <span className="text-sm font-semibold font-mono text-neutral-700 dark:text-neutral-300 truncate">{item.value}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Reveal>
 
       {/* Sticky save bar */}
-      {isDirty && (
-        <div className="sticky bottom-4 flex items-center justify-between gap-4 p-4 rounded-2xl bg-neutral-900 dark:bg-neutral-800 text-white shadow-elevation-4 animate-slide-up">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-yellow-400 animate-pulse" />
-            <span className="text-sm font-medium">You have unsaved changes</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={handleDiscard}
-              className="px-4 py-2 rounded-xl text-sm font-semibold text-neutral-300 hover:text-white hover:bg-white/10 transition-all"
-            >
-              Discard
-            </button>
-            <button
-              onClick={handleSave}
-              disabled={saveState === 'saving'}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-neutral-900 bg-white hover:bg-orange-50 shadow-elevation-2 transition-all disabled:opacity-60"
-            >
-              {saveState === 'saving' ? (
-                <>
-                  <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  Saving...
-                </>
-              ) : (
-                'Save Changes'
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+      <AnimatePresence>
+        {isDirty && (
+          <motion.div
+            key="sticky-save"
+            initial={reduce ? false : { opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduce ? undefined : { opacity: 0, y: 24 }}
+            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+            className="sticky bottom-4 flex items-center justify-between gap-4 p-4 rounded-2xl bg-neutral-900 dark:bg-neutral-800 text-white shadow-elevation-4"
+          >
+            <div className="flex items-center gap-2">
+              <span className={`w-2 h-2 rounded-full bg-yellow-400 ${reduce ? '' : 'animate-pulse'}`} />
+              <span className="text-sm font-medium">
+                {hasInvalid ? 'Fix the highlighted values before saving' : 'You have unsaved changes'}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={handleDiscard}
+                className="px-4 py-2 rounded-xl text-sm font-semibold text-neutral-300 hover:text-white hover:bg-white/10 transition-all"
+              >
+                Discard
+              </button>
+              <button
+                onClick={handleSave}
+                disabled={saveState === 'saving' || hasInvalid}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-neutral-900 bg-white hover:bg-orange-50 shadow-elevation-2 transition-all disabled:opacity-60"
+              >
+                {saveState === 'saving' ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <ToastContainer toasts={toast.toasts} onClose={toast.removeToast} />
+    </PageTransition>
   );
 };
+
+export default SettingsPage;

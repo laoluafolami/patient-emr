@@ -9,26 +9,29 @@ export const LandingFooter: React.FC = () => {
     {
       title: 'Product',
       links: [
+        { label: 'Patient Journey', href: '#journey' },
         { label: 'Features', href: '#features' },
         { label: 'How It Works', href: '#how-it-works' },
+        { label: 'Pricing & Plans', href: '#pricing' },
         { label: 'Security', href: '#security' },
         { label: 'Roles', href: '#roles' },
       ],
     },
     {
-      title: 'Portals',
+      title: 'Get Started',
       links: [
+        { label: 'Start Free Trial', href: '/signup' },
+        { label: 'Sign In', href: '/login' },
+        { label: 'Pricing & Plans', href: '#pricing' },
         { label: 'Patient Portal', href: '/login' },
-        { label: 'Doctor Portal', href: '/login' },
-        { label: 'Nurse Portal', href: '/login' },
-        { label: 'Admin Portal', href: '/login' },
+        { label: 'Staff Portals', href: '/login' },
       ],
     },
     {
       title: 'Support',
       links: [
         { label: 'Documentation', href: '#' },
-        { label: 'Contact Admin', href: '#' },
+        { label: 'Contact Support', href: '#' },
         { label: 'FAQ', href: '#' },
         { label: 'System Status', href: '#' },
       ],
@@ -62,7 +65,7 @@ export const LandingFooter: React.FC = () => {
               </span>
             </Link>
             <p className="text-sm leading-relaxed mb-6">
-              Modern healthcare management for patients, nurses, doctors, and administrators — unified in one beautiful platform.
+              Modern clinic management for patients, front desk, nurses, doctors, laboratory, pharmacy, accounts and administrators — unified in one beautiful subscription platform.
             </p>
             {/* Theme toggle */}
             <button

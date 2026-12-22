@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 const stats = [
-  { value: '4', suffix: ' Roles', label: 'Unified Platform', icon: '👥', color: 'from-blue-500 to-cyan-400' },
-  { value: '99.9', suffix: '%', label: 'System Uptime', icon: '⚡', color: 'from-secondary-500 to-emerald-400' },
-  { value: '256', suffix: '-bit', label: 'Encryption', icon: '🔒', color: 'from-purple-500 to-indigo-400' },
-  { value: '24', suffix: '/7', label: 'Always Available', icon: '🌐', color: 'from-orange-500 to-amber-400' },
+  { value: '6', suffix: ' Roles', label: 'One Unified Platform', icon: '👥', color: 'from-blue-500 to-cyan-400' },
+  { value: '7', suffix: ' Stages', label: 'Guided Patient Journey', icon: '🧭', color: 'from-secondary-500 to-emerald-400' },
+  { value: 'HMO', suffix: '-ready', label: 'Cover Captured at Check-in', icon: '🛡️', color: 'from-purple-500 to-indigo-400' },
+  { value: 'LAB', suffix: ' workflow', label: 'Orders → Results → Review', icon: '🧪', color: 'from-orange-500 to-amber-400' },
 ];
 
 export const StatsSection: React.FC = () => {

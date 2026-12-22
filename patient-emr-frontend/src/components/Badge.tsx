@@ -65,7 +65,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, className = ''
 };
 
 // Role Badge
-export type RoleType = 'patient' | 'nurse' | 'doctor' | 'admin';
+export type RoleType = 'patient' | 'nurse' | 'doctor' | 'admin' | 'frontdesk' | 'lab';
 
 interface RoleBadgeProps {
   role: RoleType;
@@ -77,6 +77,8 @@ const roleConfig = {
   nurse: { variant: 'success' as BadgeVariant, label: 'Nurse' },
   doctor: { variant: 'info' as BadgeVariant, label: 'Doctor' },
   admin: { variant: 'warning' as BadgeVariant, label: 'Admin' },
+  frontdesk: { variant: 'primary' as BadgeVariant, label: 'Front Desk' },
+  lab: { variant: 'info' as BadgeVariant, label: 'Lab Tech' },
 };
 
 export const RoleBadge: React.FC<RoleBadgeProps> = ({ role, className = '' }) => {

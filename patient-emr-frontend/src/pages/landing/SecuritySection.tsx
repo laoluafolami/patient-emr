@@ -12,7 +12,7 @@ const securityFeatures = [
   {
     icon: '🛡️',
     title: 'Role-Based Access Control',
-    description: 'Granular permissions ensure users only see what they need. Admin-managed provisioning with zero self-signup.',
+    description: 'Granular permissions ensure users only see what they need. Clinics sign up self-serve, while staff accounts are invite-only and scoped by role.',
     color: 'from-purple-500 to-indigo-400',
     bg: 'bg-purple-50 dark:bg-purple-950/30',
     border: 'border-purple-200 dark:border-purple-800/50',

@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Logo } from '../components/Logo';
+import { SessionNotice, SessionExpiryModal } from '../components/SessionGuard';
+import { NotificationBell } from '../components/NotificationBell';
+import { REALTIME_EVENT } from '../context/NotificationContext';
+import { messageService, appointmentService, visitService, labOrderService, organisationService } from '../services/emrService';
 
 /* ─────────────────────────────────────────────────────────────
    NAV ITEM TYPES
@@ -19,7 +24,7 @@ export interface NavItem {
 interface DashboardLayoutProps {
   children: React.ReactNode;
   navItems: NavItem[];
-  role: 'PATIENT' | 'DOCTOR' | 'NURSE' | 'ADMIN';
+  role: 'PATIENT' | 'DOCTOR' | 'NURSE' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN' | 'ACCOUNTS' | 'PHARMACIST';
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -66,6 +71,46 @@ const roleConfig = {
     emoji: '⚙️',
     activeClass: 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 border-r-2 border-orange-500',
   },
+  FRONT_DESK: {
+    label: 'Front Desk',
+    gradient: 'from-sky-500 to-cyan-400',
+    accent: 'bg-sky-500',
+    accentLight: 'bg-sky-50 dark:bg-sky-950/40',
+    accentText: 'text-sky-600 dark:text-sky-400',
+    accentBorder: 'border-sky-200 dark:border-sky-800/60',
+    emoji: '🛎️',
+    activeClass: 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-r-2 border-sky-500',
+  },
+  LAB_TECHNICIAN: {
+    label: 'Laboratory Bench',
+    gradient: 'from-fuchsia-500 to-rose-400',
+    accent: 'bg-fuchsia-500',
+    accentLight: 'bg-fuchsia-50 dark:bg-fuchsia-950/40',
+    accentText: 'text-fuchsia-600 dark:text-fuchsia-400',
+    accentBorder: 'border-fuchsia-200 dark:border-fuchsia-800/60',
+    emoji: '🧪',
+    activeClass: 'bg-fuchsia-50 dark:bg-fuchsia-950/40 text-fuchsia-700 dark:text-fuchsia-300 border-r-2 border-fuchsia-500',
+  },
+  ACCOUNTS: {
+    label: 'Accounts & Finance',
+    gradient: 'from-emerald-500 to-teal-400',
+    accent: 'bg-emerald-500',
+    accentLight: 'bg-emerald-50 dark:bg-emerald-950/40',
+    accentText: 'text-emerald-600 dark:text-emerald-400',
+    accentBorder: 'border-emerald-200 dark:border-emerald-800/60',
+    emoji: '💳',
+    activeClass: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-r-2 border-emerald-500',
+  },
+  PHARMACIST: {
+    label: 'Pharmacy Portal',
+    gradient: 'from-teal-500 to-green-400',
+    accent: 'bg-teal-500',
+    accentLight: 'bg-teal-50 dark:bg-teal-950/40',
+    accentText: 'text-teal-600 dark:text-teal-400',
+    accentBorder: 'border-teal-200 dark:border-teal-800/60',
+    emoji: '💊',
+    activeClass: 'bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border-r-2 border-teal-500',
+  },
 };
 
 /* ─────────────────────────────────────────────────────────────
@@ -83,6 +128,14 @@ const Sidebar: React.FC<{
 }> = ({ isOpen, isCollapsed, onClose, onToggleCollapse, navItems, role, user, onLogout }) => {
   const config = roleConfig[role];
   const location = useLocation();
+  const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   // Group nav items by section
   const sections = navItems.reduce<Record<string, NavItem[]>>((acc, item) => {
@@ -95,23 +148,31 @@ const Sidebar: React.FC<{
   return (
     <>
       {/* Mobile backdrop */}
-      {isOpen && (
-        <div
-          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-30 lg:hidden"
-          onClick={onClose}
-        />
-      )}
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-30 lg:hidden"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={onClose}
+          />
+        )}
+      </AnimatePresence>
 
-      {/* Sidebar panel */}
-      <aside
+      {/* Sidebar panel — CSS handles the desktop rail size, x is spring-animated on mobile */}
+      <motion.aside
+        initial={false}
+        animate={{ x: isDesktop || isOpen ? 0 : '-100%' }}
+        transition={{ type: 'spring', stiffness: 380, damping: 38 }}
         className={`
           fixed top-0 left-0 h-full z-40 flex flex-col
           bg-white dark:bg-neutral-900
           border-r border-neutral-100 dark:border-neutral-800
           shadow-elevation-3
-          transition-all duration-300 ease-in-out
+          transition-[width] duration-300 ease-in-out
           ${isCollapsed ? 'w-[72px]' : 'w-64'}
-          ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
         `}
       >
         {/* ── Logo / Brand ─────────────────────────────── */}
@@ -184,6 +245,13 @@ const Sidebar: React.FC<{
                       ${isCollapsed ? 'justify-center' : ''}
                     `}
                   >
+                    {isActive && (
+                      <motion.span
+                        layoutId={`nav-active-${role}`}
+                        transition={{ type: 'spring', stiffness: 500, damping: 38 }}
+                        className={`absolute right-0 top-1.5 bottom-1.5 w-1 rounded-full ${config.accent}`}
+                      />
+                    )}
                     {/* Icon */}
                     <span className={`flex-shrink-0 w-5 h-5 transition-transform duration-200 ${isActive ? 'scale-110' : 'group-hover:scale-105'}`}>
                       {item.icon}
@@ -266,7 +334,7 @@ const Sidebar: React.FC<{
             </div>
           )}
         </div>
-      </aside>
+      </motion.aside>
     </>
   );
 };
@@ -286,17 +354,22 @@ const TopBar: React.FC<{
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const config = roleConfig[role];
-  const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [orgName, setOrgName] = useState('MediCore');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let cancelled = false;
+    organisationService.get()
+      .then((org) => { if (!cancelled && org?.name) setOrgName(org.name); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) setNotifOpen(false);
       if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) setUserMenuOpen(false);
       if (searchRef.current && !searchRef.current.contains(e.target as Node)) setSearchOpen(false);
     };
@@ -324,7 +397,7 @@ const TopBar: React.FC<{
           </button>
           {pageTitle && (
             <div className="hidden sm:flex items-center gap-2">
-              <span className="text-neutral-400 dark:text-neutral-600 text-sm">MediCore</span>
+              <span className="text-neutral-400 dark:text-neutral-600 text-sm">{orgName}</span>
               <svg className="w-3 h-3 text-neutral-300 dark:text-neutral-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
               <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">{pageTitle}</span>
             </div>
@@ -343,36 +416,8 @@ const TopBar: React.FC<{
             <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-200 dark:bg-neutral-700 font-mono">⌘K</kbd>
           </button>
 
-          {/* Notifications */}
-          <div ref={notifRef} className="relative">
-            <button onClick={() => setNotifOpen(!notifOpen)} className="relative w-9 h-9 rounded-xl flex items-center justify-center text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-all">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg>
-              <span className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${config.accent} ring-2 ring-white dark:ring-neutral-900`} />
-            </button>
-            {notifOpen && (
-              <div className="absolute right-0 top-full mt-2 w-80 clay rounded-2xl shadow-elevation-4 overflow-hidden animate-scale-in z-50">
-                <div className="p-4 border-b border-neutral-100 dark:border-neutral-800 flex items-center justify-between">
-                  <h3 className="font-semibold text-sm text-neutral-900 dark:text-white">Notifications</h3>
-                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full text-white bg-gradient-to-r ${config.gradient}`}>3 new</span>
-                </div>
-                <div className="divide-y divide-neutral-50 dark:divide-neutral-800">
-                  {[{ icon: '📅', text: 'Appointment confirmed for tomorrow', time: '2m ago' }, { icon: '🧪', text: 'New lab results are available', time: '1h ago' }, { icon: '💬', text: 'Message from Dr. Smith', time: '3h ago' }].map((n, i) => (
-                    <div key={i} className="flex items-start gap-3 p-4 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer">
-                      <span className="text-lg flex-shrink-0">{n.icon}</span>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">{n.text}</p>
-                        <p className="text-[10px] text-neutral-400 mt-0.5">{n.time}</p>
-                      </div>
-                      <div className={`w-2 h-2 rounded-full flex-shrink-0 mt-1 ${config.accent}`} />
-                    </div>
-                  ))}
-                </div>
-                <div className="p-3 text-center border-t border-neutral-100 dark:border-neutral-800">
-                  <button className={`text-xs font-semibold ${config.accentText} hover:underline`}>View all</button>
-                </div>
-              </div>
-            )}
-          </div>
+          {/* Live notifications */}
+          <NotificationBell role={role} />
 
           {/* Theme toggle */}
           <button onClick={toggleTheme} className="w-9 h-9 rounded-xl flex items-center justify-center text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-all" aria-label="Toggle theme">
@@ -428,6 +473,16 @@ const TopBar: React.FC<{
                   >
                     <svg className="w-4 h-4 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" /></svg>
                     Change Password
+                  </button>
+                  <button
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      navigate(`/${role.toLowerCase()}/security`);
+                    }}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800/60 transition-all text-left"
+                  >
+                    <svg className="w-4 h-4 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
+                    Security &amp; Two-Factor
                   </button>
                 </div>
 
@@ -497,6 +552,57 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const location = useLocation();
+  const reduceMotion = React.useMemo(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
+
+  // Live badge counts for the sidebar (unread messages + upcoming appointments)
+  const [badges, setBadges] = useState<Partial<Record<string, number>>>({});
+  useEffect(() => {
+    let cancelled = false;
+    const loadBadges = async () => {
+      const next: Partial<Record<string, number>> = {};
+      const [messagesResult, apptsResult, visitsResult, ordersResult] = await Promise.allSettled([
+        messageService.list(),
+        appointmentService.list(),
+        role === 'FRONT_DESK' ? visitService.list({ active: 'true' }) : Promise.resolve([]),
+        role === 'LAB_TECHNICIAN' ? labOrderService.list({ active: 'true' }) : Promise.resolve([]),
+      ]);
+      if (visitsResult.status === 'fulfilled' && role === 'FRONT_DESK') {
+        next.queue = visitsResult.value.filter((v) => ['WAITING', 'TRIAGED'].includes(v.status)).length;
+      }
+      if (ordersResult.status === 'fulfilled' && role === 'LAB_TECHNICIAN') {
+        next.bench = ordersResult.value.filter((o) => ['ORDERED', 'SAMPLE_COLLECTED'].includes(o.status)).length;
+      }
+      if (messagesResult.status === 'fulfilled') {
+        next.messages = messagesResult.value.unreadCount || 0;
+      }
+      if (apptsResult.status === 'fulfilled') {
+        const now = Date.now();
+        const appts = apptsResult.value;
+        if (role === 'PATIENT') {
+          next.appointments = appts.filter((a) => new Date(a.scheduledAt).getTime() >= now && !['CANCELLED', 'COMPLETED', 'NO_SHOW'].includes(a.status)).length;
+        } else if (role === 'DOCTOR') {
+          next['schedule'] = appts.filter((a) => new Date(a.scheduledAt).toDateString() === new Date().toDateString() && a.status !== 'CANCELLED').length;
+        }
+      }
+      if (!cancelled) setBadges(next);
+    };
+    loadBadges();
+    // New messages / read receipts arrive over SSE — refresh the sidebar badge straight away.
+    const onRealtime = () => { loadBadges(); };
+    window.addEventListener(REALTIME_EVENT, onRealtime);
+    const timer = window.setInterval(loadBadges, 60000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(REALTIME_EVENT, onRealtime);
+      window.clearInterval(timer);
+    };
+  }, [role, location.pathname]);
+
+  const liveNavItems = navItems.map((item) => {
+    const count = badges[item.id];
+    if (count === undefined) return { ...item, badge: undefined };
+    return { ...item, badge: count > 0 ? count : undefined };
+  });
 
   const currentNav = navItems.find(
     (item) => location.pathname === item.path || location.pathname.startsWith(item.path + '/')
@@ -514,7 +620,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
         isCollapsed={sidebarCollapsed}
         onClose={() => setSidebarOpen(false)}
         onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
-        navItems={navItems}
+        navItems={liveNavItems}
         role={role}
         user={user}
         onLogout={handleLogout}
@@ -527,14 +633,30 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
           user={user}
           pageTitle={currentNav?.label}
           onLogout={handleLogout}
-          navItems={navItems}
+          navItems={liveNavItems}
         />
         <main className="flex-1 overflow-y-auto">
           <div className="p-4 lg:p-6 max-w-[1600px] mx-auto">
-            {children}
+            <SessionNotice role={role} />
+            {reduceMotion ? (
+              children
+            ) : (
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={location.pathname}
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  {children}
+                </motion.div>
+              </AnimatePresence>
+            )}
           </div>
         </main>
       </div>
+      <SessionExpiryModal />
     </div>
   );
 };

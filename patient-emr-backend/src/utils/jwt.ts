@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import { randomUUID } from 'crypto';
 import { UserRole } from '@prisma/client';
 import { JwtPayload } from '../types';
 
@@ -10,7 +11,9 @@ const REFRESH_EXPIRATION = '7d';
  * Generate an access JWT token
  */
 export const generateToken = (payload: Omit<JwtPayload, 'iat' | 'exp'>): string => {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRATION } as jwt.SignOptions);
+  // jti keeps every session token unique: without it, two sign-ins in the same second
+  // produce identical JWTs and the second Session row collides on the unique token column.
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRATION, jwtid: randomUUID() } as jwt.SignOptions);
 };
 
 /**
@@ -37,6 +40,24 @@ export const verifyToken = (token: string): JwtPayload => {
       throw new Error('TOKEN_INVALID');
     }
     throw new Error('TOKEN_VERIFICATION_FAILED');
+  }
+};
+
+/**
+ * Short-lived token issued after a correct password when the account has MFA enabled.
+ * It only proves the password step passed; it cannot be used for API access (the
+ * authenticate middleware requires a matching Session row, which this token has none).
+ */
+export const generateMfaChallengeToken = (userId: string): string =>
+  jwt.sign({ userId, purpose: 'mfa-challenge' }, JWT_SECRET, { expiresIn: '5m' });
+
+export const verifyMfaChallengeToken = (token: string): string | null => {
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as { userId?: string; purpose?: string };
+    if (decoded.purpose !== 'mfa-challenge' || !decoded.userId) return null;
+    return decoded.userId;
+  } catch {
+    return null;
   }
 };
 

@@ -1,0 +1,159 @@
+import apiClient from './apiClient';
+
+export type Currency = 'NGN' | 'USD';
+export type Cycle = 'MONTHLY' | 'YEARLY';
+
+export interface PublicPlan {
+  code: string;
+  name: string;
+  tagline: string | null;
+  description: string | null;
+  price: Record<Currency, { monthly: number; yearly: number }>;
+  limits: { doctors: number | null; staff: number | null; patients: number | null };
+  features: string[];
+  sortOrder: number;
+}
+
+export interface PublicPlansResponse {
+  plans: PublicPlan[];
+  trialDays: number;
+  defaultCurrency: Currency;
+  usdRateNgn: number;
+}
+
+export interface ClinicBranding {
+  id: string;
+  name: string;
+  displayName: string | null;
+  logoUrl: string | null;
+  primaryColor: string;
+}
+
+export interface SignupPayload {
+  clinicName: string;
+  adminFirstName: string;
+  adminLastName: string;
+  email: string;
+  password: string;
+  phone?: string;
+  /** Optional clinic subdomain; the server derives one from the clinic name when omitted. */
+  slug?: string;
+  planCode: string;
+  cycle: Cycle;
+  currency: Currency;
+  acceptedTerms: boolean;
+}
+
+export interface SignupResponse {
+  token: string;
+  expiresAt: string;
+  organisation: {
+    id: string;
+    name: string;
+    displayName: string | null;
+    slug: string;
+    plan: string;
+    status: string;
+    trialEndsAt: string | null;
+    primaryColor: string | null;
+  };
+  user: { id: string; email: string; firstName: string; lastName: string; role: string; status: string };
+}
+
+export interface SubscriptionOverview {
+  organisation: {
+    id: string; name: string; displayName: string; slug: string; plan: string; status: string; isActive: boolean;
+    currency: Currency; trialEndsAt: string | null; graceEndsAt: string | null; dataRetentionDays: number; billingEmail: string | null;
+  };
+  accessError: string | null;
+  subscription: {
+    id: string; planCode: string; cycle: Cycle; currency: Currency; amount: number; status: string;
+    periodStart: string | null; periodEnd: string | null; trialEndsAt: string | null; cancelAtPeriodEnd: boolean; cancelledAt: string | null;
+  } | null;
+  currentPlan: PublicPlan | null;
+  plans: PublicPlan[];
+  usage: Record<'doctors' | 'staff' | 'patients', { used: number; limit: number | null }>;
+  features: string[];
+  payments: Array<{
+    id: string; reference: string; amount: number; currency: Currency; status: string; channel: string | null;
+    paidAt: string | null; createdAt: string; receiptNumber: string | null; notes: string | null;
+  }>;
+  trialDays: number;
+  graceDays: number;
+  retentionOptions: number[];
+  checkoutEnabled: boolean;
+  supportEmail: string;
+  platformName: string;
+}
+
+const unwrap = <T,>(p: Promise<{ data: { data: T } }>): Promise<T> => p.then((r) => r.data.data);
+
+/** Pull a human message out of an axios error so forms can show the server's reason. */
+export const apiErrorMessage = (error: unknown, fallback = 'Something went wrong. Please try again.'): string => {
+  const e = error as { response?: { data?: { message?: string } }; message?: string };
+  return e?.response?.data?.message || fallback;
+};
+
+export const formatMoney = (minor: number, currency: Currency): string => {
+  const major = minor / 100;
+  return new Intl.NumberFormat(currency === 'NGN' ? 'en-NG' : 'en-US', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: major >= 1000 ? 0 : 2,
+  }).format(major);
+};
+
+export const formatDate = (value?: string | null): string =>
+  value ? new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+
+export const formatDateTime = (value?: string | null): string =>
+  value ? new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+
+export const publicService = {
+  getPlans: () => unwrap<PublicPlansResponse>(apiClient.get('/public/plans')),
+  getPlatform: () => unwrap<{ platformName: string; supportEmail: string; defaultCurrency: Currency; usdRateNgn: number; trialDays: number }>(apiClient.get('/public/platform')),
+  getBranding: (slug: string) => unwrap<ClinicBranding | null>(apiClient.get(`/public/branding/${encodeURIComponent(slug)}`)),
+  signup: (payload: SignupPayload) => apiClient.post('/public/signup', payload).then((r) => r.data.data as SignupResponse),
+};
+
+export const subscriptionService = {
+  overview: () => unwrap<SubscriptionOverview>(apiClient.get('/subscription')),
+  checkout: (planCode: string, cycle: Cycle, currency: Currency) =>
+    unwrap<{ authorizationUrl: string; reference: string; accessCode: string | null; amount: number; currency: Currency }>(
+      apiClient.post('/subscription/checkout', { planCode, cycle, currency })
+    ),
+  verify: (reference: string) =>
+    unwrap<{ status: string; overview: SubscriptionOverview }>(apiClient.post('/subscription/verify', { reference })),
+  cancel: () => unwrap<SubscriptionOverview>(apiClient.post('/subscription/cancel')),
+  setRetention: (days: number) => unwrap<SubscriptionOverview>(apiClient.patch('/subscription/retention', { dataRetentionDays: days })),
+};
+
+export const platformService = {
+  overview: () => unwrap<any>(apiClient.get('/platform/overview')),
+  clinics: (params?: Record<string, string | number>) =>
+    unwrap<{ rows: any[]; pagination: { page: number; limit: number; total: number; pages: number } }>(apiClient.get('/platform/clinics', { params })),
+  clinic: (id: string) => unwrap<any>(apiClient.get(`/platform/clinics/${id}`)),
+  extendTrial: (id: string, days: number) => unwrap<any>(apiClient.post(`/platform/clinics/${id}/extend-trial`, { days })),
+  suspend: (id: string, reason: string) => unwrap<any>(apiClient.post(`/platform/clinics/${id}/suspend`, { reason })),
+  reactivate: (id: string) => unwrap<any>(apiClient.post(`/platform/clinics/${id}/reactivate`)),
+  setRetention: (id: string, days: number) => unwrap<any>(apiClient.patch(`/platform/clinics/${id}/retention`, { days })),
+  changePlan: (id: string, planCode: string, cycle: Cycle, currency: Currency = 'NGN') => unwrap<any>(apiClient.post(`/platform/clinics/${id}/change-plan`, { planCode, cycle, currency })),
+  plans: () => unwrap<any[]>(apiClient.get('/platform/plans')),
+  updatePlan: (id: string, payload: Record<string, unknown>) => unwrap<any>(apiClient.patch(`/platform/plans/${id}`, payload)),
+  billingSummary: () => unwrap<any>(apiClient.get('/platform/billing/summary')),
+  subscriptions: (params?: Record<string, string | number>) =>
+    unwrap<{ rows: any[]; pagination: { page: number; limit: number; total: number; pages: number } }>(apiClient.get('/platform/subscriptions', { params })),
+  payments: (params?: Record<string, string | number>) =>
+    unwrap<{ rows: any[]; pagination: { page: number; limit: number; total: number; pages: number } }>(apiClient.get('/platform/payments', { params })),
+  manualPayment: (payload: { organisationId: string; planCode: string; cycle: Cycle; currency: Currency; amount: number; notes?: string }) =>
+    unwrap<any>(apiClient.post('/platform/payments/manual', payload)),
+  webhooks: (limit = 40) => unwrap<any[]>(apiClient.get('/platform/webhooks', { params: { limit } })),
+  staff: () => unwrap<any[]>(apiClient.get('/platform/staff')),
+  createStaff: (payload: { email: string; firstName: string; lastName: string; role: string; password: string }) =>
+    unwrap<any>(apiClient.post('/platform/staff', payload)),
+  updateStaff: (id: string, payload: Record<string, unknown>) => unwrap<any>(apiClient.patch(`/platform/staff/${id}`, payload)),
+  settings: () => unwrap<{ settings: any; retentionOptions: number[] }>(apiClient.get("/platform/settings")),
+  updateSettings: (payload: Record<string, unknown>) => unwrap<{ settings: any }>(apiClient.put('/platform/settings', payload)),
+  audit: (params?: Record<string, string | number>) =>
+    unwrap<{ rows: any[]; pagination: { page: number; limit: number; total: number; pages: number } }>(apiClient.get('/platform/audit', { params })),
+};
