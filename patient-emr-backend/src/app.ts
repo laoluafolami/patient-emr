@@ -35,6 +35,8 @@ import billingWebhookRoutes from './routes/billingWebhook';
 import fhirRoutes from './routes/fhir';
 import publicRoutes from './routes/public';
 import subscriptionRoutes from './routes/subscription';
+import dataExportRoutes from './routes/dataExports';
+import platformDataRoutes from './routes/platformData';
 import platformRoutes from './routes/platform';
 
 // Import middleware
@@ -125,6 +127,8 @@ app.use('/api/billing/paystack', billingWebhookRoutes); // signed webhook, no us
 app.use('/api/billing', billingRoutes);
 app.use('/api/fhir', fhirRoutes);
 app.use('/api/subscription', subscriptionRoutes); // clinic admin: plan, usage, card checkout, retention
+app.use('/api/data-exports', dataExportRoutes); // clinic admin: own-data export, closure request
+app.use('/api/platform/data', platformDataRoutes); // platform console: exports & closures across clinics
 app.use('/api/platform', platformRoutes); // platform owner & support console
 
 // ============================================================================

@@ -3,6 +3,7 @@ dotenv.config();
 
 import app from './app';
 import { startSubscriptionRenewals } from './utils/subscriptionRenewal';
+import { startDataLifecycle } from './utils/dataLifecycle';
 
 const PORT = process.env.PORT || 3001;
 
@@ -26,4 +27,6 @@ app.listen(PORT, () => {
 
   // Card renewals, grace-period suspensions and cancellations for platform subscriptions.
   startSubscriptionRenewals();
+  // Export-link expiry and clinic purges whose retention period has ended.
+  if (process.env.NODE_ENV !== 'test') startDataLifecycle();
 });

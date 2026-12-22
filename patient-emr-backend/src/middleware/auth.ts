@@ -78,10 +78,26 @@ export const authenticate = async (
     if (!isPlatformRole(session.user.role)) {
       const organisation = await prisma.organisation.findUnique({
         where: { id: session.user.organisationId },
-        select: { status: true, trialEndsAt: true, graceEndsAt: true, isActive: true, subscriptions: { orderBy: { createdAt: 'desc' }, take: 1, select: { periodEnd: true } } },
+        select: { status: true, trialEndsAt: true, graceEndsAt: true, isActive: true, closureRequestedAt: true, closurePurgeAfter: true, purgedAt: true, subscriptions: { orderBy: { createdAt: 'desc' }, take: 1, select: { periodEnd: true } } },
       });
       const blocked = organisation ? organisationAccessError({ ...organisation, subscriptionEndsAt: organisation.subscriptions[0]?.periodEnd ?? null }) : 'Clinic account not found.';
       if (blocked) throw new ApiError(403, blocked, { code: 'ORG_BLOCKED' });
+
+      // A clinic that has asked to close becomes read-only at once: every GET still works so the
+      // team can keep reading and exporting, but nothing can be created or changed. The only
+      // writes allowed are withdrawal of the closure and preparing/downloading an export.
+      if (organisation?.closureRequestedAt && !organisation.purgedAt) {
+        const method = req.method.toUpperCase();
+        const isRead = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+        const fullPath = `${req.baseUrl || ''}${req.path || ''}`;
+        const allowedWrite = fullPath.startsWith('/api/data-exports') || fullPath.startsWith('/api/auth');
+        if (!isRead && !allowedWrite) {
+          const until = organisation.closurePurgeAfter ? organisation.closurePurgeAfter.toUTCString() : 'the end of the retention period';
+          throw new ApiError(403,
+            `This clinic is closing and is read-only until ${until}. You can still sign in, download your data and withdraw the closure in Data & Privacy.`,
+            { code: 'ORG_READ_ONLY', closurePurgeAfter: organisation.closurePurgeAfter });
+        }
+      }
     }
 
     // Sliding expiry: the session lifetime comes from the admin setting, and a request made

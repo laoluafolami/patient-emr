@@ -716,7 +716,7 @@ const SignupPage: React.FC = () => {
 
                     <label className="flex items-start gap-3 text-sm text-neutral-600 dark:text-neutral-300 cursor-pointer select-none mb-6">
                       <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 w-4 h-4 accent-primary-500" />
-                      <span>I agree to the <span className="font-semibold text-primary-600 dark:text-primary-400">Terms of Service</span> and <span className="font-semibold text-primary-600 dark:text-primary-400">Privacy Notice</span>, and to keep patient records handled in line with applicable health-data regulations.</span>
+                      <span>I agree to the <a href="/terms" target="_blank" rel="noreferrer" className="font-semibold text-primary-600 dark:text-primary-400 underline decoration-dotted underline-offset-2">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noreferrer" className="font-semibold text-primary-600 dark:text-primary-400 underline decoration-dotted underline-offset-2">Privacy Notice</a>, and to keep patient records handled in line with applicable health-data regulations.</span>
                     </label>
 
                     <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-3">

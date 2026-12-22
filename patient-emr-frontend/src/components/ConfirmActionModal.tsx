@@ -19,9 +19,11 @@ export interface ConfirmActionModalProps {
   /** Make the user type an exact phrase (e.g. the clinic name) before the button unlocks. */
   requireText?: { label: string; expected: string; placeholder?: string };
   reason?: { label?: string; placeholder?: string; required?: boolean; minLength?: number; maxLength?: number };
+  /** Ask for the user's current password (re-authentication before a data-releasing or destructive action). */
+  secret?: { label: string; placeholder?: string; hint?: string };
   errorFallback?: string;
   onClose: () => void;
-  onConfirm: (reason: string) => void | Promise<void>;
+  onConfirm: (reason: string, secret: string) => void | Promise<void>;
 }
 
 const WarningIcon: React.FC = () => (
@@ -49,31 +51,37 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
   tone = 'danger',
   requireText,
   reason,
+  secret,
   errorFallback,
   onClose,
   onConfirm,
 }) => {
   const [typed, setTyped] = useState('');
   const [reasonText, setReasonText] = useState('');
+  const [secretText, setSecretText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const typedRef = useRef<HTMLInputElement>(null);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const secretRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const descId = useId();
   const typedId = useId();
   const reasonId = useId();
+  const secretId = useId();
 
   useEffect(() => {
     if (!open) return;
     setTyped('');
     setReasonText('');
+    setSecretText('');
     setError(null);
     setBusy(false);
     const t = window.setTimeout(() => {
       if (requireText) typedRef.current?.focus();
       else if (reason?.required) reasonRef.current?.focus();
+      else if (secret) secretRef.current?.focus();
       else cancelRef.current?.focus();
     }, 60);
     return () => window.clearTimeout(t);
@@ -97,7 +105,8 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
   const typedOk = !requireText || typed.trim().toLowerCase() === expected;
   const minLen = reason?.minLength ?? 1;
   const reasonOk = !reason?.required || reasonText.trim().length >= minLen;
-  const canConfirm = !busy && typedOk && reasonOk;
+  const secretOk = !secret || secretText.length > 0;
+  const canConfirm = !busy && typedOk && reasonOk && secretOk;
 
   const close = () => {
     if (!busy) onClose();
@@ -109,7 +118,7 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
     setBusy(true);
     setError(null);
     try {
-      await onConfirm(reasonText.trim());
+      await onConfirm(reasonText.trim(), secretText);
     } catch (err) {
       setError(apiErrorMessage(err, errorFallback || 'Something went wrong. Please try again.'));
     } finally {
@@ -224,6 +233,28 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
                   />
                   <p className={`mt-1 text-xs ${typed && !typedOk ? 'text-error-600 dark:text-error-400' : 'text-neutral-500 dark:text-neutral-400'}`}>
                     {typed && !typedOk ? 'Not quite — it must match exactly.' : 'This unlocks the button once it matches.'}
+                  </p>
+                </div>
+              )}
+
+              {secret && (
+                <div className="mt-4">
+                  <label htmlFor={secretId} className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                    {secret.label}
+                  </label>
+                  <input
+                    id={secretId}
+                    ref={secretRef}
+                    type="password"
+                    autoComplete="current-password"
+                    disabled={busy}
+                    value={secretText}
+                    onChange={(e) => setSecretText(e.target.value)}
+                    placeholder={secret.placeholder}
+                    className="mt-1.5 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-500 dark:placeholder:text-neutral-400 outline-none transition focus:ring-2 focus:ring-primary-500/30 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white"
+                  />
+                  <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                    {secret.hint ?? 'We ask for your password so a stolen session cannot do this on its own.'}
                   </p>
                 </div>
               )}

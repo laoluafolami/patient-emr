@@ -11,6 +11,7 @@ import { PlatformBilling } from './PlatformBilling';
 import { PlatformStaff } from './PlatformStaff';
 import { PlatformSettings } from './PlatformSettings';
 import { PlatformAudit } from './PlatformAudit';
+import { PlatformDataRequests } from './PlatformDataRequests';
 
 const NAV = [
   { to: '/platform', label: 'Overview', end: true, icon: 'M3 12l9-9 9 9M5 10v10h5v-6h4v6h5V10' },
@@ -18,6 +19,7 @@ const NAV = [
   { to: '/platform/plans', label: 'Plans', icon: 'M12 2l3 6.5 7 .9-5 4.8 1.2 7L12 17.8 5.8 21.2 7 14.2 2 9.4l7-.9L12 2z' },
   { to: '/platform/billing', label: 'Billing', icon: 'M3 10h18M3 7a2 2 0 012-2h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7zm4 8h4' },
   { to: '/platform/staff', label: 'Support staff', icon: 'M17 21v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zm12 10v-2a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8' },
+  { to: '/platform/data', label: 'Data requests', icon: 'M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3zM9 12l2 2 4-4' },
   { to: '/platform/settings', label: 'Settings', icon: 'M12 15a3 3 0 100-6 3 3 0 000 6zm7.4-3a7.4 7.4 0 00-.1-1.2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 00-2-1.2L14.5 3h-4l-.4 2.6a7.5 7.5 0 00-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 000 2.4l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 002 1.2l.4 2.6h4l.4-2.6a7.5 7.5 0 002-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z' },
   { to: '/platform/audit', label: 'Audit trail', icon: 'M9 12h6M9 16h6M9 8h2M7 3h10a2 2 0 012 2v16l-3-2-3 2-3-2-3 2V5a2 2 0 012-2z' },
 ];
@@ -160,6 +162,7 @@ export const PlatformPortal: React.FC = () => {
             <Route path="billing" element={<PlatformBilling />} />
             <Route path="staff" element={<PlatformStaff />} />
             <Route path="settings" element={<PlatformSettings />} />
+            <Route path="data" element={<PlatformDataRequests />} />
             <Route path="audit" element={<PlatformAudit />} />
           </Route>
         </Routes>

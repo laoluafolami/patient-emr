@@ -36,6 +36,7 @@ export const TENANT_MODELS = new Set<string>([
   'SystemSetting',
   'Subscription',
   'SubscriptionPayment',
+  'DataExport',
 ]);
 
 /** relation field name -> target model, taken from the Prisma schema at runtime. */

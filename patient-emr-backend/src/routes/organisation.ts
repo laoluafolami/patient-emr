@@ -10,12 +10,15 @@ router.use(authenticate);
 const ORG_SELECT = {
   id: true, name: true, displayName: true, slug: true, plan: true, createdAt: true,
   logoUrl: true, primaryColor: true, currency: true, billingEmail: true, dataRetentionDays: true,
+  status: true, closureRequestedAt: true, closureReason: true, closurePurgeAfter: true, legalHold: true, purgedAt: true,
 } as const;
 
 const shapeOrganisation = (org: {
   id: string; name: string; slug: string; plan: string; createdAt: Date;
   displayName: string | null; logoUrl: string | null; primaryColor: string | null; currency: string;
   billingEmail: string | null; dataRetentionDays: number;
+  status: string; closureRequestedAt: Date | null; closureReason: string | null; closurePurgeAfter: Date | null;
+  legalHold: boolean; purgedAt: Date | null;
 }) => ({
   id: org.id,
   name: org.name,
@@ -28,6 +31,12 @@ const shapeOrganisation = (org: {
   currency: org.currency,
   billingEmail: org.billingEmail,
   dataRetentionDays: org.dataRetentionDays,
+  status: org.status,
+  closureRequestedAt: org.closureRequestedAt,
+  closureReason: org.closureReason,
+  closurePurgeAfter: org.closurePurgeAfter,
+  legalHold: org.legalHold,
+  purgedAt: org.purgedAt,
 });
 
 // GET /api/organisation — the signed-in user's clinic
