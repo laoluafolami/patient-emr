@@ -1,0 +1,6 @@
+{
+  "navigationFallback": {
+    "rewrite": "/index.html",
+    "exclude": ["/media/*", "/static/*", "*.{js,css,png,jpg,jpeg,gif,svg,ico,json,map,txt,webmanifest,mp4}"]
+  }
+}

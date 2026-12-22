@@ -1,0 +1,54 @@
+name: Deploy frontend to Azure Static Web Apps
+
+# Runs when work lands on the integration branch (merging a PR into
+# lemon/saas-platform) or when you press "Run workflow" in the Actions tab.
+on:
+  push:
+    branches: [lemon/saas-platform]
+    paths:
+      - 'patient-emr-frontend/**'
+      - '.github/workflows/deploy-frontend.yml'
+  workflow_dispatch:
+
+env:
+  # The API address is baked into the React build, so changing the API host means
+  # changing this value and re-running the workflow.
+  REACT_APP_API_URL: https://api.task-app.online/api
+  REACT_APP_JWT_STORAGE_KEY: emr_auth_token
+  NODE_VERSION: '22'
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: patient-emr-frontend/package-lock.json
+
+      - name: Build the React app
+        working-directory: patient-emr-frontend
+        env:
+          # CRA turns lint warnings into build errors when CI=true; this repo has
+          # pre-existing warnings that are not deployment blockers.
+          CI: 'false'
+        run: |
+          npm ci
+          npm run build
+
+      - name: Deploy to Azure Static Web Apps
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: upload
+          # The build already happened above, so upload patient-emr-frontend/build as-is.
+          app_location: patient-emr-frontend/build
+          api_location: ''
+          output_location: ''
+          skip_app_build: true

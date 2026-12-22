@@ -114,6 +114,7 @@ async function main() {
         emailVerified: true,
         patientProfile: {
           create: {
+            patientId: await nextPatientId(prisma),
             bloodType: 'O+',
           },
         },
