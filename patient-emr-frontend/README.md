@@ -247,7 +247,7 @@ npm test -- --testPathPattern="\.pbt\.test\.tsx$"
 
 ## 🚀 Deployment
 
-Production is hosted on **Azure Static Web Apps** at `https://task-app.online` (free plan, custom domain, managed TLS). Every push to `lemon/saas-platform` that touches `patient-emr-frontend/**` builds the app and uploads `build/` through `.github/workflows/deploy-frontend.yml`; the workflow sets `REACT_APP_API_URL=https://api.task-app.online/api` at build time.
+Production is hosted on **Azure Static Web Apps** at `https://task-app.online` (free plan, custom domain, managed TLS). Every push to `main` that touches `patient-emr-frontend/**` builds the app and uploads `build/` through `.github/workflows/deploy-frontend.yml`; the workflow sets `REACT_APP_API_URL=https://api.task-app.online/api` at build time.
 
 - Client-side routing on refresh is handled by `public/staticwebapp.config.json` (copied into `build/`).
 - Local production build: `CI=false npm run build` (the project has pre-existing lint warnings that fail CI mode).

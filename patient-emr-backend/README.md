@@ -227,7 +227,7 @@ The backend uses PostgreSQL with Prisma ORM for database operations.
 
 ## Deployment
 
-Production runs on Azure: the API on **Azure App Service** (Linux, Node 22, `medicore-emr-api`), the database on **Azure Database for PostgreSQL Flexible Server**, the frontend on **Azure Static Web Apps**. Pushes to `lemon/saas-platform` deploy through GitHub Actions (`.github/workflows/deploy-backend.yml`).
+Production runs on Azure: the API on **Azure App Service** (Linux, Node 22, `medicore-emr-api`), the database on **Azure Database for PostgreSQL Flexible Server**, the frontend on **Azure Static Web Apps**. Pushes to `main` deploy through GitHub Actions (`.github/workflows/deploy-backend.yml`).
 
 - Production start command: `npm run start:prod` (runs `dist/scripts/migrateProduction.js`, which creates the schema from `prisma/baseline.sql` on an empty database, then `prisma migrate deploy`, then `node dist/index.js`)
 - One-time platform setup: `node dist/scripts/bootstrapProduction.js` with `PLATFORM_OWNER_EMAIL` / `PLATFORM_OWNER_PASSWORD` (see `src/scripts/bootstrapProduction.ts`)

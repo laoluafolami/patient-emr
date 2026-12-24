@@ -89,7 +89,7 @@ You can still want an address like `support@task-app.online` to *receive* mail �
 
 ## 5. Before you start (10 minutes)
 
-1. **Merge the pull request.** The deployment workflows run on pushes to **`lemon/saas-platform`**. Open PR #2 on GitHub (`laoluafolami/patient-emr`) and merge it (or otherwise get `lemon/platform-mfa-reset` into `lemon/saas-platform`).
+1. **Make sure this commit is on `main`.** Both deployment workflows run on every push to **`main`** (or manually via **Run workflow**). If you clicked through Azure's Deployment Center earlier, it may have added a placeholder workflow at `.github/workflows/azure-webapps-node.yml` (it has `AZURE_WEBAPP_NAME: your-app-name`): delete that file on GitHub (open the file → pencil/pencil menu → **Delete file** → commit). It deploys the wrong folder and is not used by this guide.
 2. **Tools on your computer:** a browser, a terminal and Node 22 for the bootstrap step. No `az` CLI is required — every step below is in the Azure portal.
 3. **Generate three secrets now** (run this in your terminal and keep the output in a password manager):
    ```bash
@@ -190,8 +190,8 @@ Click **Save** (the app restarts).
    - If Azure answers **"Basic authentication is disabled"**: go to **medicore-emr-api → Configuration → General settings**, set **SCM Basic Auth Publishing Credentials** to **On** (and **FTP Basic Auth Publishing Credentials** to **On**), click **Save**, wait for the restart, then come back to Overview → **Get publish profile**. Newer App Services turn this off by default. The GitHub deploy needs it on while you use a publish profile; the more secure long-term alternative is OIDC sign-in (`azure/login` with a federated credential) instead of the profile.
 2. GitHub → `laoluafolami/patient-emr` → **Settings → Secrets and variables → Actions → New repository secret**:
    - Name: **`AZURE_WEBAPP_PUBLISH_PROFILE`** → paste the file → **Add secret**.
-3. Trigger the deploy: push anything to `lemon/saas-platform` (for example merge PR #2), or GitHub → **Actions → Deploy backend (Azure App Service) → Run workflow → branch `lemon/saas-platform`**.
-4. Watch the run: *Build & zip* then *Deploy to Azure Web App*. Green check = deployed.
+3. Trigger the deploy: GitHub → **Actions** (top tab) → left sidebar **Deploy backend to Azure App Service** → **Run workflow** (right side) → branch **`main`** → green **Run workflow**. After this first run, any push to `main` that changes `patient-emr-backend/` deploys automatically.
+4. Watch the run: *Install, generate Prisma client, compile TypeScript* → *Package the app for App Service* → *Deploy to Azure App Service*. Green check = deployed.
 5. First request: open `https://medicore-emr-api.azurewebsites.net/health` in a browser. You should see `{"status":"ok",…,"environment":"production"}`. On the **very first boot** the log stream shows:
    ```
    Empty database — creating the schema from prisma/baseline.sql and recording the existing migrations as applied.
@@ -251,7 +251,7 @@ Also add `www.task-app.online` as a custom domain to the same web app? No — th
 3. Deployment source: **Other** (the GitHub Action uploads the build; letting the portal add its own workflow would conflict).
 4. **Review + create** → **Go to resource** → **Manage deployment token** → copy the token.
 5. GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**: name **`AZURE_STATIC_WEB_APPS_API_TOKEN`**, paste the token.
-6. GitHub → **Actions → Deploy frontend (Azure Static Web Apps) → Run workflow → branch `lemon/saas-platform`**. When green, open the site's default URL (Overview → URL, `https://<random-name>.azurestaticapps.net`). You should see the MediCore landing page, pricing loaded from the API, and the tour video.
+6. GitHub → **Actions → Deploy frontend to Azure Static Web Apps → Run workflow → branch `main` → Run workflow**. When green, open the site's default URL (Overview → URL, `https://<random-name>.azurestaticapps.net`). You should see the MediCore landing page, pricing loaded from the API, and the tour video.
 7. Custom domains: **medicore-emr-web → Settings → Custom domains → + Add**:
    - Enter **`www.task-app.online`**. The blade shows a CNAME target value. In the Azure DNS zone add: Name **`www`**, Type **CNAME**, target = the value shown → **Validate → Add**.
    - Enter **`task-app.online`** (the apex). For validation Azure asks for a TXT record: Name **`_dnsauth`**, Type **TXT**, value = the token shown on the validation pane → **Validate**. For routing the apex, in the Azure DNS zone create a record set **Name** empty (the apex), **Type A**, tick **Alias record set**, **Alias type: Azure DNS record**, and choose the `www` CNAME record from the dropdown. (If the portal shows different values or steps, follow what the portal displays — it is the source of truth.)
@@ -376,7 +376,7 @@ Local development is unchanged: `patient-emr-backend/.env` with `PORT=3001`, `CO
 
 ## 11. Post-deployment checklist
 
-- [ ] PR #2 merged to `lemon/saas-platform`; both Actions workflows green
+- [ ] Both Actions workflows green on `main` (`Deploy backend to Azure App Service`, `Deploy frontend to Azure Static Web Apps`); no stale `azure-webapps-node.yml` workflow
 - [ ] Budget alert created ($80)
 - [ ] `https://medicore-emr-api.azurewebsites.net/health` and `https://api.task-app.online/health` return `{"status":"ok"}`
 - [ ] App Service log shows "Database state: fresh … No pending migrations to apply" on first boot
@@ -413,7 +413,7 @@ Local development is unchanged: `patient-emr-backend/.env` with `PORT=3001`, `CO
 
 ## 13. Rolling back a bad deploy
 
-- **Code**: GitHub → Actions → the last good run → **Re-run all jobs** (re-deploys that commit), or revert the commit on `lemon/saas-platform` and let the workflow run.
+- **Code**: GitHub → Actions → the last good run → **Re-run all jobs** (re-deploys that commit), or revert the commit on `main` and let the workflow run.
 - **Data**: `medicore-pg → Restore → Point-in-time` (see §9). Restoring creates a new server — nothing is overwritten in place.
 - **Everything**: delete the `medicore-prod` resource group when you no longer need it; it removes all billable resources created here (DNS zone, database, App Service, Static Web App). Your domain stays registered at your registrar — switch its nameservers back if you move elsewhere.
 

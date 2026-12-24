@@ -1,10 +1,10 @@
 name: Deploy backend to Azure App Service
 
-# Runs when work lands on the integration branch (merging a PR into
-# lemon/saas-platform) or when you press "Run workflow" in the Actions tab.
+# Runs when work lands on main (merging a PR) or when you press
+# "Run workflow" in the Actions tab.
 on:
   push:
-    branches: [lemon/saas-platform]
+    branches: [main]
     paths:
       - 'patient-emr-backend/**'
       - '.github/workflows/deploy-backend.yml'
