@@ -8,7 +8,7 @@ const api = () => request(app);
 describe('Session notice and session controls', () => {
   const runId = Date.now().toString(36);
   const email = `session.${runId}@example.com`;
-  const password = 'CareStre@m2026!';
+  const password = `test-only-${runId}-Aa1!`;
   let userId = '';
 
   beforeAll(async () => {
