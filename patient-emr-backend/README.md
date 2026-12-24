@@ -227,21 +227,13 @@ The backend uses PostgreSQL with Prisma ORM for database operations.
 
 ## Deployment
 
-### Development Deployment (Render)
+Production runs on Azure: the API on **Azure App Service** (Linux, Node 22, `medicore-emr-api`), the database on **Azure Database for PostgreSQL Flexible Server**, the frontend on **Azure Static Web Apps**. Pushes to `main` deploy through GitHub Actions (`.github/workflows/deploy-backend.yml`).
 
-1. Connect Git repository to Render
-2. Set environment variables in Render dashboard
-3. Configure build command: `npm run build`
-4. Configure start command: `npm start`
+- Production start command: `npm run start:prod` (runs `dist/scripts/migrateProduction.js`, which creates the schema from `prisma/baseline.sql` on an empty database, then `prisma migrate deploy`, then `node dist/index.js`)
+- One-time platform setup: `node dist/scripts/bootstrapProduction.js` with `PLATFORM_OWNER_EMAIL` / `PLATFORM_OWNER_PASSWORD` (see `src/scripts/bootstrapProduction.ts`)
+- Step-by-step Azure guide, environment variables, costs, backups and troubleshooting: [`../DEPLOYMENT.md`](../DEPLOYMENT.md)
 
-### Production Deployment (Hostinger)
-
-1. Set up Node.js environment on Hostinger
-2. Configure PostgreSQL database
-3. Set environment variables
-4. Deploy application
-5. Configure SSL/TLS certificates
-6. Set up monitoring and backups
+Local development is unchanged: `npm run dev` with `.env` copied from `.env.example`.
 
 ## Monitoring & Logging
 

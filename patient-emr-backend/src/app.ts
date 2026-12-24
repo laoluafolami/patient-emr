@@ -57,9 +57,19 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 
-// CORS middleware
+// CORS middleware — CORS_ORIGIN takes one origin or a comma-separated list, so a
+// deployment can allow both the apex and www host (e.g. "https://task-app.online,https://www.task-app.online").
+const allowedOriginsFrom = (raw: string | undefined): string[] =>
+  (raw || 'http://localhost:3000')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
 const corsOptions = {
-  origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+  origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+    // Requests without an Origin header (curl, health probes) are not browser CORS requests.
+    if (!origin || allowedOriginsFrom(process.env.CORS_ORIGIN).includes(origin)) return callback(null, true);
+    return callback(null, false);
+  },
   credentials: true,
   optionsSuccessStatus: 200,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],

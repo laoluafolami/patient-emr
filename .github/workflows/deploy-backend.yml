@@ -1,0 +1,51 @@
+name: Deploy backend to Azure App Service
+
+# Runs when work lands on main (merging a PR) or when you press
+# "Run workflow" in the Actions tab.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'patient-emr-backend/**'
+      - '.github/workflows/deploy-backend.yml'
+  workflow_dispatch:
+
+env:
+  # Must match the Azure Web App name exactly. If Azure gave you a different name
+  # (because this one was taken), change it here and re-download the publish profile.
+  AZURE_WEBAPP_NAME: medicore-emr-api
+  NODE_VERSION: '22'
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: patient-emr-backend/package-lock.json
+
+      - name: Install, generate Prisma client, compile TypeScript
+        working-directory: patient-emr-backend
+        run: |
+          npm ci
+          npx prisma generate
+          npm run build
+          npm prune --omit=dev
+
+      - name: Package the app for App Service
+        run: |
+          cd patient-emr-backend
+          zip -r ../backend-deploy.zip dist node_modules prisma package.json package-lock.json prisma.config.ts
+
+      - name: Deploy to Azure App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: backend-deploy.zip
