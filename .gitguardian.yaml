@@ -1,0 +1,7 @@
+# GitGuardian secret-scanning configuration.
+# The backend test suites create throwaway users with per-run fixture passwords and use
+# RFC 6238's published TOTP test key; none of these are real credentials.
+version: 2
+secret:
+  ignored-paths:
+    - "patient-emr-backend/src/__tests__/**"

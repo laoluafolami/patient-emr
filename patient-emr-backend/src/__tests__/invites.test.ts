@@ -17,6 +17,10 @@ describe('Staff invitations', () => {
   let adminToken = '';
   let doctorToken = '';
   const runId = Date.now().toString(36);
+  const strongPassword = `test-only-invite-${runId}-Aa1!`;
+  const otherPassword = `test-only-other-${runId}-Bb2@`;
+  const secondPassword = `test-only-second-${runId}-Cc3@`;
+  const anotherPassword = `test-only-another-${runId}-Dd4@`;
   const inviteEmail = (name: string) => `invitee.${name}.${runId}@example.com`;
   const createdInviteIds: string[] = [];
   const createdUserIds: string[] = [];
@@ -170,13 +174,13 @@ describe('Staff invitations', () => {
     const res = await createInvite({ email, role: 'DOCTOR' });
     const token = tokenFromUrl(res.body.data.inviteUrl);
 
-    const mismatch = await api().post('/api/invites/accept').send({ token, password: 'StrongPass1!', confirmPassword: 'OtherPass1!' });
+    const mismatch = await api().post('/api/invites/accept').send({ token, password: strongPassword, confirmPassword: otherPassword });
     expect(mismatch.status).toBe(400);
 
     const weak = await api().post('/api/invites/accept').send({ token, password: 'weak', confirmPassword: 'weak' });
     expect(weak.status).toBe(400);
 
-    const accepted = await api().post('/api/invites/accept').send({ token, password: 'StrongPass1!', confirmPassword: 'StrongPass1!' });
+    const accepted = await api().post('/api/invites/accept').send({ token, password: strongPassword, confirmPassword: strongPassword });
     expect(accepted.status).toBe(201);
     createdUserIds.push(accepted.body.data.user.id);
     expect(accepted.body.data.user).toMatchObject({ email, role: 'DOCTOR', firstName: 'Ada', lastName: 'Lovelace' });
@@ -186,7 +190,7 @@ describe('Staff invitations', () => {
     expect(user.createdBy).toBeTruthy();
     expect(user.sessions).toHaveLength(0);
 
-    const signIn = await api().post('/api/auth/login').send({ email, password: 'StrongPass1!' });
+    const signIn = await api().post('/api/auth/login').send({ email, password: strongPassword });
     expect(signIn.status).toBe(200);
     expect(signIn.body.data.user.role).toBe('DOCTOR');
 
@@ -194,7 +198,7 @@ describe('Staff invitations', () => {
     expect(stored.status).toBe('ACCEPTED');
     expect(stored.acceptedAt).not.toBeNull();
 
-    const reused = await api().post('/api/invites/accept').send({ token, password: 'AnotherPass2@', confirmPassword: 'AnotherPass2@' });
+    const reused = await api().post('/api/invites/accept').send({ token, password: anotherPassword, confirmPassword: anotherPassword });
     expect(reused.status).toBe(410);
     expect((await api().get(`/api/invites/token/${token}`)).status).toBe(404);
 
@@ -209,8 +213,8 @@ describe('Staff invitations', () => {
     const token = tokenFromUrl(res.body.data.inviteUrl);
 
     const [a, b] = await Promise.all([
-      api().post('/api/invites/accept').send({ token, password: 'StrongPass1!', confirmPassword: 'StrongPass1!' }),
-      api().post('/api/invites/accept').send({ token, password: 'StrongPass2@', confirmPassword: 'StrongPass2@' }),
+      api().post('/api/invites/accept').send({ token, password: strongPassword, confirmPassword: strongPassword }),
+      api().post('/api/invites/accept').send({ token, password: secondPassword, confirmPassword: secondPassword }),
     ]);
     const statuses = [a.status, b.status].sort();
     expect(statuses).toEqual([201, 410]);
@@ -228,7 +232,7 @@ describe('Staff invitations', () => {
     const revoked = await api().post(`/api/invites/${toRevoke.body.data.invite.id}/revoke`).set('Authorization', `Bearer ${adminToken}`);
     expect(revoked.status).toBe(200);
     expect((await api().get(`/api/invites/token/${revokeToken}`)).status).toBe(404);
-    expect((await api().post('/api/invites/accept').send({ token: revokeToken, password: 'StrongPass1!', confirmPassword: 'StrongPass1!' })).status).toBe(410);
+    expect((await api().post('/api/invites/accept').send({ token: revokeToken, password: strongPassword, confirmPassword: strongPassword })).status).toBe(410);
     expect((await api().post(`/api/invites/${toRevoke.body.data.invite.id}/revoke`).set('Authorization', `Bearer ${adminToken}`)).status).toBe(409);
 
     const toResend = await createInvite({ email: inviteEmail('resend'), role: 'LAB_TECHNICIAN' });
@@ -239,7 +243,7 @@ describe('Staff invitations', () => {
     expect(newToken).not.toBe(oldToken);
     expect((await api().get(`/api/invites/token/${oldToken}`)).status).toBe(404);
 
-    const accepted = await api().post('/api/invites/accept').send({ token: newToken, password: 'StrongPass1!', confirmPassword: 'StrongPass1!' });
+    const accepted = await api().post('/api/invites/accept').send({ token: newToken, password: strongPassword, confirmPassword: strongPassword });
     expect(accepted.status).toBe(201);
     createdUserIds.push(accepted.body.data.user.id);
     expect(accepted.body.data.user.role).toBe('LAB_TECHNICIAN');
@@ -251,7 +255,7 @@ describe('Staff invitations', () => {
     const expiredToken = tokenFromUrl(expired.body.data.inviteUrl);
     await prisma.invite.update({ where: { id: expired.body.data.invite.id }, data: { expiresAt: new Date(Date.now() - 60_000) } });
     expect((await api().get(`/api/invites/token/${expiredToken}`)).status).toBe(404);
-    expect((await api().post('/api/invites/accept').send({ token: expiredToken, password: 'StrongPass1!', confirmPassword: 'StrongPass1!' })).status).toBe(410);
+    expect((await api().post('/api/invites/accept').send({ token: expiredToken, password: strongPassword, confirmPassword: strongPassword })).status).toBe(410);
     const list = await api().get('/api/invites').set('Authorization', `Bearer ${adminToken}`);
     expect(list.body.data.invites.find((i: any) => i.id === expired.body.data.invite.id).status).toBe('EXPIRED');
 
@@ -269,7 +273,7 @@ describe('Staff invitations', () => {
       runWithTenant(org.id, () =>
         prisma.user.create({ data: { email, password: 'not-a-login', firstName: 'Other', lastName: 'Clinic', role: 'ADMIN' }, select: { id: true } })
       );
-    const body = { password: 'StrongPass1!', confirmPassword: 'StrongPass1!' };
+    const body = { password: strongPassword, confirmPassword: strongPassword };
 
     // Inviting an address that already has an account at another clinic is refused up front.
     const takenEmail = inviteEmail('takenelsewhere');

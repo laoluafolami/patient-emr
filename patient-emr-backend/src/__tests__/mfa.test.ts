@@ -2,14 +2,15 @@ import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import app from '../app';
 import prisma from '../lib/prisma';
-import { generateTotp, verifyTotp, generateTotpSecret } from '../utils/mfa';
+import { base32Encode, generateTotp, verifyTotp, generateTotpSecret } from '../utils/mfa';
 
 const api = () => request(app);
 
 describe('Two-factor authentication (TOTP + recovery codes)', () => {
   const runId = Date.now().toString(36);
   const email = `mfa.${runId}@example.com`;
-  const password = 'CareStre@m2026!';
+  const password = `test-only-${runId}-Aa1!`;
+  const badLogin = `wrong-${runId}-login`;
   let userId = '';
   let adminToken = '';
   let doctorToken = '';
@@ -49,8 +50,8 @@ describe('Two-factor authentication (TOTP + recovery codes)', () => {
   const clearAttempts = () => prisma.user.update({ where: { id: userId }, data: { failedLoginAttempts: 0 } });
 
   it('generates RFC 6238 compatible 6-digit codes', () => {
-    // RFC 6238 test secret for "12345678901234567890": at T=59 the 8-digit code is 94287082.
-    const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+    // RFC 6238 published test key (ASCII "12345678901234567890"): at T=59 the 8-digit code is 94287082.
+    const secret = base32Encode(Buffer.from('12345678901234567890', 'ascii'));
     expect(generateTotp(secret, 59000)).toBe('287082');
     expect(verifyTotp(secret, '287082', 59000)).toBe(true);
     expect(verifyTotp(secret, '287082', 59000 + 90 * 1000)).toBe(false);
@@ -168,13 +169,13 @@ describe('Two-factor authentication (TOTP + recovery codes)', () => {
     const regenBad = await api()
       .post('/api/auth/mfa/recovery-codes')
       .set('Authorization', `Bearer ${token}`)
-      .send({ password: 'WrongPassword1!', code: generateTotp(secret) });
+      .send({ password: badLogin, code: generateTotp(secret) });
     expect(regenBad.status).toBe(401);
 
     // 8. Disabling needs both password and a current code.
     const badDisable = await api().post('/api/auth/mfa/disable').set('Authorization', `Bearer ${token}`).send({ password, code: '000000' });
     expect(badDisable.status).toBe(400);
-    const badPwDisable = await api().post('/api/auth/mfa/disable').set('Authorization', `Bearer ${token}`).send({ password: 'WrongPassword1!', code: generateTotp(secret) });
+    const badPwDisable = await api().post('/api/auth/mfa/disable').set('Authorization', `Bearer ${token}`).send({ password: badLogin, code: generateTotp(secret) });
     expect(badPwDisable.status).toBe(401);
 
     const disable = await api().post('/api/auth/mfa/disable').set('Authorization', `Bearer ${token}`).send({ password, code: generateTotp(secret) });
