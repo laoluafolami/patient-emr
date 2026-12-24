@@ -32,6 +32,10 @@ jobs:
 
       - name: Install, generate Prisma client, compile TypeScript
         working-directory: patient-emr-backend
+        env:
+          # prisma.config.ts requires DATABASE_URL to exist even for `prisma generate`,
+          # which never connects. The real address comes from App Service settings.
+          DATABASE_URL: postgresql://build:build@localhost:5432/build_only
         run: |
           npm ci
           npx prisma generate
