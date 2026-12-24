@@ -187,6 +187,7 @@ Click **Save** (the app restarts).
 ### Step 6 — GitHub secret for the API, then deploy it
 
 1. In the Azure portal, open **medicore-emr-api → Overview → Get publish profile** (top bar). A `.PublishSettings` file downloads. Open it in a text editor and copy **the whole file content**.
+   - If Azure answers **"Basic authentication is disabled"**: go to **medicore-emr-api → Configuration → General settings**, set **SCM Basic Auth Publishing Credentials** to **On** (and **FTP Basic Auth Publishing Credentials** to **On**), click **Save**, wait for the restart, then come back to Overview → **Get publish profile**. Newer App Services turn this off by default. The GitHub deploy needs it on while you use a publish profile; the more secure long-term alternative is OIDC sign-in (`azure/login` with a federated credential) instead of the profile.
 2. GitHub → `laoluafolami/patient-emr` → **Settings → Secrets and variables → Actions → New repository secret**:
    - Name: **`AZURE_WEBAPP_PUBLISH_PROFILE`** → paste the file → **Add secret**.
 3. Trigger the deploy: push anything to `lemon/saas-platform` (for example merge PR #2), or GitHub → **Actions → Deploy backend (Azure App Service) → Run workflow → branch `lemon/saas-platform`**.
