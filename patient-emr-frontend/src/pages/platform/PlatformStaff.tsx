@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { platformService, formatDate, apiErrorMessage } from '../../services/saasService';
 import { useAuth } from '../../context/AuthContext';
 import { buttonGhost, buttonPrimary, ErrorNote, Field, Flyout, GlassCard, inputCls, Skeleton, StatusPill } from '../../components/platform/ui';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 
 const emptyForm = { email: '', firstName: '', lastName: '', role: 'PLATFORM_SUPPORT', password: '' };
 
@@ -16,6 +17,7 @@ export const PlatformStaff: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [edit, setEdit] = useState<any>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<any | null>(null);
   const [editForm, setEditForm] = useState({ role: 'PLATFORM_SUPPORT', password: '' });
 
   const load = useCallback(() => {
@@ -34,14 +36,14 @@ export const PlatformStaff: React.FC = () => {
     } catch (err) { setActionError(apiErrorMessage(err, 'Could not create the staff account.')); } finally { setBusy(null); }
   };
 
-  const toggleStatus = async (member: any) => {
+  const toggleStatus = async (member: any, rethrow = false) => {
     setBusy(member.id); setActionError(null); setNotice(null);
     try {
       const next = member.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
       await platformService.updateStaff(member.id, { status: next });
       setNotice(`${member.firstName} ${member.lastName} is now ${next.toLowerCase()}.${next === 'INACTIVE' ? ' Their sessions were signed out.' : ''}`);
       load();
-    } catch (err) { setActionError(apiErrorMessage(err)); } finally { setBusy(null); }
+    } catch (err) { setActionError(apiErrorMessage(err)); if (rethrow) throw err; } finally { setBusy(null); }
   };
 
   const saveEdit = async () => {
@@ -90,7 +92,7 @@ export const PlatformStaff: React.FC = () => {
                       {isOwner && m.id !== user?.id && (
                         <div className="inline-flex gap-2">
                           <button className="text-xs font-semibold text-lime-700 dark:text-lime-400 hover:underline" onClick={() => { setEdit(m); setEditForm({ role: m.role, password: '' }); }}>Edit</button>
-                          <button disabled={busy === m.id} className="text-xs font-semibold text-rose-600 hover:underline disabled:opacity-50" onClick={() => { if (window.confirm(`${m.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'} ${m.firstName} ${m.lastName}?`)) void toggleStatus(m); }}>{m.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}</button>
+                          <button disabled={busy === m.id} className="text-xs font-semibold text-rose-600 hover:underline disabled:opacity-50" onClick={() => { if (m.status === 'ACTIVE') setDeactivateTarget(m); else void toggleStatus(m); }}>{m.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}</button>
                         </div>
                       )}
                     </td>
@@ -143,6 +145,28 @@ export const PlatformStaff: React.FC = () => {
           </div>
         )}
       </Flyout>
+
+      <ConfirmActionModal
+        open={deactivateTarget !== null}
+        title="Deactivate this staff account?"
+        subject={deactivateTarget ? `${deactivateTarget.firstName} ${deactivateTarget.lastName} · ${deactivateTarget.email} · ${deactivateTarget.role === 'PLATFORM_OWNER' ? 'Owner' : 'Support staff'}` : undefined}
+        description="They lose access to the platform console right away. Their account and activity history are kept."
+        consequences={[
+          'They are signed out of the console on every device immediately.',
+          'Any sign-in attempt is refused until the account is reactivated.',
+          'You can reactivate them here at any time.',
+        ]}
+        confirmLabel="Deactivate account"
+        busyLabel="Deactivating…"
+        cancelLabel="Keep access"
+        errorFallback="Could not deactivate this account."
+        onClose={() => setDeactivateTarget(null)}
+        onConfirm={async () => {
+          if (!deactivateTarget) return;
+          await toggleStatus(deactivateTarget, true);
+          setDeactivateTarget(null);
+        }}
+      />
     </div>
   );
 };

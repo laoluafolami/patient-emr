@@ -800,6 +800,14 @@ model Organisation {
   dataRetentionDays Int                @default(90)
   customDomain      String?            @unique
   isActive          Boolean            @default(true)
+  // Account closure: the clinic becomes read-only at closureRequestedAt and its data is
+  // purged after closurePurgeAfter unless the platform owner sets a legal hold. purgedAt is
+  // set once the purge has run (the Organisation row stays as the deletion certificate).
+  closureRequestedAt DateTime?
+  closureReason      String?
+  closurePurgeAfter  DateTime?
+  legalHold          Boolean            @default(false)
+  purgedAt           DateTime?
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
 
@@ -1033,4 +1041,34 @@ model Payment {
   @@unique([organisationId, reference])
   @@index([invoiceId])
   @@map("payments")
+}
+
+// A clinic data export (CSV + JSON + FHIR R4 NDJSON + attachments) produced on request.
+model DataExport {
+  id               String           @id @default(cuid())
+  organisationId   String           @default("org_default")
+  requestedById    String?
+  requestedByEmail String?
+  requestedByName  String?
+  status           DataExportStatus @default(PROCESSING)
+  fileName         String
+  storedName       String
+  fileSizeBytes    Int              @default(0)
+  recordCounts     String? // JSON summary of how many rows of each kind are in the bundle
+  errorMessage     String?
+  expiresAt        DateTime?
+  downloadedAt     DateTime?
+  downloadCount    Int              @default(0)
+  createdAt        DateTime         @default(now())
+  completedAt      DateTime?
+
+  @@index([organisationId, createdAt])
+  @@map("data_exports")
+}
+
+enum DataExportStatus {
+  PROCESSING
+  READY
+  FAILED
+  EXPIRED
 }

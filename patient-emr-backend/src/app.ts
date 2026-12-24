@@ -35,6 +35,8 @@ import billingWebhookRoutes from './routes/billingWebhook';
 import fhirRoutes from './routes/fhir';
 import publicRoutes from './routes/public';
 import subscriptionRoutes from './routes/subscription';
+import dataExportRoutes from './routes/dataExports';
+import platformDataRoutes from './routes/platformData';
 import platformRoutes from './routes/platform';
 
 // Import middleware
@@ -57,9 +59,19 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 
-// CORS middleware
+// CORS middleware — CORS_ORIGIN takes one origin or a comma-separated list, so a
+// deployment can allow both the apex and www host (e.g. "https://task-app.online,https://www.task-app.online").
+const allowedOriginsFrom = (raw: string | undefined): string[] =>
+  (raw || 'http://localhost:3000')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
 const corsOptions = {
-  origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+  origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+    // Requests without an Origin header (curl, health probes) are not browser CORS requests.
+    if (!origin || allowedOriginsFrom(process.env.CORS_ORIGIN).includes(origin)) return callback(null, true);
+    return callback(null, false);
+  },
   credentials: true,
   optionsSuccessStatus: 200,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
@@ -125,6 +137,8 @@ app.use('/api/billing/paystack', billingWebhookRoutes); // signed webhook, no us
 app.use('/api/billing', billingRoutes);
 app.use('/api/fhir', fhirRoutes);
 app.use('/api/subscription', subscriptionRoutes); // clinic admin: plan, usage, card checkout, retention
+app.use('/api/data-exports', dataExportRoutes); // clinic admin: own-data export, closure request
+app.use('/api/platform/data', platformDataRoutes); // platform console: exports & closures across clinics
 app.use('/api/platform', platformRoutes); // platform owner & support console
 
 // ============================================================================

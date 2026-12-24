@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AnimatePresence, ErrorPanel, fadeUp, motion, PageLoader, PageTransition, staggerContainer } from '../../components/motion';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import { patientService, PatientAccessGrantItem } from '../../services/emrService';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 
 const fmtDateTime = (iso?: string | null) => {
   if (!iso) return '—';
@@ -81,6 +82,7 @@ export const EmergencyAccessPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<PatientAccessGrantItem | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
 
@@ -106,8 +108,7 @@ export const EmergencyAccessPage: React.FC = () => {
     try {
       await patientService.revokeAccessGrant(id);
       setGrants((prev) => prev.map((g) => (g.id === id ? { ...g, active: false, revokedAt: new Date().toISOString() } : g)));
-    } catch (err: any) {
-      setActionError(err?.response?.data?.message || err?.message || 'Revoke failed. Try again.');
+      setRevokeTarget(null);
     } finally {
       setRevokingId(null);
     }
@@ -151,7 +152,7 @@ export const EmergencyAccessPage: React.FC = () => {
                 animate="show"
               >
                 {active.map((g) => (
-                  <GrantCard key={g.id} grant={g} onRevoke={revoke} revoking={revokingId === g.id} />
+                  <GrantCard key={g.id} grant={g} onRevoke={(id) => setRevokeTarget(grants.find((x) => x.id === id) ?? null)} revoking={revokingId === g.id} />
                 ))}
               </motion.div>
             )}
@@ -176,7 +177,7 @@ export const EmergencyAccessPage: React.FC = () => {
                 >
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pt-1">
                     {history.map((g) => (
-                      <GrantCard key={g.id} grant={g} onRevoke={revoke} revoking={false} />
+                      <GrantCard key={g.id} grant={g} onRevoke={(id) => setRevokeTarget(grants.find((x) => x.id === id) ?? null)} revoking={false} />
                     ))}
                   </div>
                 </motion.div>
@@ -184,6 +185,25 @@ export const EmergencyAccessPage: React.FC = () => {
             </AnimatePresence>
           </section>
         )}
+
+        <ConfirmActionModal
+          open={revokeTarget !== null}
+          tone="warning"
+          title="Revoke this emergency access?"
+          subject={revokeTarget ? `${fullName(revokeTarget.patient, 'Patient')} · opened by ${fullName(revokeTarget.grantedTo, 'Doctor')}` : undefined}
+          description="The doctor loses access to this patient's record right away, unless they are already on the patient's care team."
+          consequences={[
+            'The doctor is cut off from the patient\'s chart immediately.',
+            'The grant is marked as revoked and cannot be switched back on.',
+            'If access is still needed, the doctor has to open a new emergency grant with a reason.',
+          ]}
+          confirmLabel="Revoke access"
+          busyLabel="Revoking…"
+          cancelLabel="Keep access"
+          errorFallback="Revoke failed. Try again."
+          onClose={() => setRevokeTarget(null)}
+          onConfirm={() => (revokeTarget ? revoke(revokeTarget.id) : Promise.resolve())}
+        />
       </div>
     </PageTransition>
   );

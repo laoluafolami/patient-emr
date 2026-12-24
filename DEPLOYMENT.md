@@ -1,223 +1,419 @@
-# MediCore EMR — Deployment Guide
+# MediCore EMR — Azure Deployment Guide (Option B)
 
-## Overview
+This guide takes you from zero to **https://task-app.online** live on Azure, written for someone who has never had an App Service deployment succeed. Every step says what to click, what to type and why.
 
-This guide covers deploying the Patient EMR System for both **development** (free tier) and **production** (Hostinger Business).
-
----
-
-## Architecture
-
-```
-Frontend (React)  →  Backend (Node.js/Express)  →  Database (PostgreSQL)
-```
+> **What "Option B" is:** three managed Azure pieces working together — Azure Static Web Apps serves the React frontend, Azure App Service (Linux) runs the Node/Express API, and Azure Database for PostgreSQL Flexible Server stores the data. No virtual machine to patch, HTTPS certificates are issued for you, and GitHub Actions deploys on every push.
 
 ---
 
-## Development Deployment (Free Tier)
+## 1. What you get
 
-### Stack
-| Service | Provider | Cost |
+```
+Browser
+  │  https://task-app.online            ──▶  Azure Static Web Apps (Free)      React build, global CDN, managed TLS
+  │  https://www.task-app.online        ──▶  (same Static Web App)
+  │
+  │  https://api.task-app.online/api/…  ──▶  Azure App Service  medicore-emr-api  (Linux, Node 22, B1, always on)
+  │                                              │
+  │                                              ▼
+  │                                     Azure Database for PostgreSQL Flexible Server  medicore-pg (Burstable B1ms, 32 GB, TLS)
+  │
+  └─ GitHub  laoluafolami/patient-emr  ──▶  GitHub Actions: deploy-backend.yml / deploy-frontend.yml
+```
+
+Already prepared in this repository for you:
+
+| File | Purpose |
+|---|---|
+| `.github/workflows/deploy-backend.yml` | Builds the API, prunes dev dependencies, zips `dist/ node_modules/ prisma/`, deploys to `medicore-emr-api` |
+| `.github/workflows/deploy-frontend.yml` | Builds the React app with `REACT_APP_API_URL=https://api.task-app.online/api`, uploads to the Static Web App |
+| `patient-emr-frontend/public/staticwebapp.config.json` | Tells Static Web Apps to send every client-side route to `index.html` (so refreshing `/login` does not 404) |
+| `patient-emr-backend/src/scripts/migrateProduction.ts` (+ `prisma/baseline.sql`) | Runs on every boot: creates the schema on an empty database, then applies any newer migration |
+| `patient-emr-backend/src/scripts/bootstrapProduction.ts` | One-time, re-runnable: creates the platform organisation, your PLATFORM_OWNER account, the three launch plans (STARTER / GROWTH / PRO) and platform settings |
+| `patient-emr-backend/src/app.ts` | `CORS_ORIGIN` now accepts a comma-separated list, so both `task-app.online` and `www.task-app.online` can call the API |
+| `patient-emr-backend/package.json` | `npm run start:prod` = database preparation + API server |
+
+---
+
+## 2. Monthly cost (what your $100 covers)
+
+Approximate Azure retail prices, region **South Africa North**, USD billing, converted at about ₦1,395/$ (prices exclude VAT and move with the exchange rate):
+
+| Resource | SKU | Approx. USD / month | Approx. ₦ / month | Notes |
+|---|---|---|---|---|
+| App Service Plan (API) | Basic **B1**, Linux, 1 instance | ~$17.70 | ~₦24,800 | Always on, custom domain, TLS, 1.75 GB RAM |
+| Azure Database for PostgreSQL | Flexible Server **B1ms**, 32 GB storage | ~$20.50 | ~₦28,600 | Managed backups + point-in-time restore |
+| Azure Static Web Apps | **Free** | $0 | ₦0 | Custom domain + managed TLS included |
+| Azure DNS zone `task-app.online` | first 25 hosted zones | ~$0.90 | ~₦1,250 | Lets you create apex + `www` + `api` + `_dnsauth` records |
+| Key Vault (optional) | Standard | < $1 | < ₦1,400 | Not needed at first — App Service settings are encrypted at rest |
+| Bandwidth out | first 100 GB/month free | $0 | ₦0 | Then ~$0.12/GB |
+| **Total** | | **≈ $40** | **≈ ₦56,000** | $100 lasts roughly 2½ months — set a budget alert in Step 9 |
+
+There is no Azure region in Nigeria. **South Africa North** is the closest and had every service in this list. Create everything in the same region so traffic between them is free and fast.
+
+If money gets tight later: stop/pause the App Service (it stops billing compute) or drop Postgres to the minimum backup retention. Do **not** scale to more than one App Service instance (see §7).
+
+---
+
+## 3. Email: use Resend, not the 1-month mailbox
+
+**Recommendation: Resend.** Reasons:
+
+- The backend sends mail through SMTP (`nodemailer`). Resend gives you a real SMTP relay: host `smtp.resend.com`, port `587`, username `resend`, password = your Resend API key — it slots into the `SMTP_*` settings with no code change. A mailbox trial from a domain registrar is for *reading* mail and normally does not give you authenticated bulk SMTP.
+- Invites, password resets and clinic notifications are transactional mail; they must land in the inbox, not spam. Resend handles SPF/DKIM signing once you add its DNS records (two TXT/CNAME entries in the Azure DNS zone you create in Step 6) and gives delivery logs.
+- The free tier (3,000 emails/month, 100/day) is enough for launch. The mailbox trial expires after a month and your password resets would silently stop.
+- Azure blocks outbound port 25 on App Service; port 587/465 is fine, which is what Resend and the `SMTP_PORT`/`SMTP_SECURE` settings use.
+
+You can still want an address like `support@task-app.online` to *receive* mail — set up forwarding at your registrar or a free mailbox later; it is independent of sending. Send from `"MediCore EMR" <noreply@task-app.online>` after verifying the domain in Resend (Domains → Add `task-app.online` → copy the DNS records it shows).
+
+---
+
+## 4. Why earlier App Service deployments failed (and how this setup avoids it)
+
+| Typical failure | What happens | How this guide prevents it |
 |---|---|---|
-| Frontend | Netlify | Free |
-| Backend | Render | Free |
-| Database | Render PostgreSQL | Free (90 days) or Supabase (free forever) |
+| No startup command / wrong one | App Service runs `npm start` or guesses; server exits or serves nothing | Startup command is **`npm run start:prod`** — runs migrations, then `node dist/index.js` |
+| Port mismatch | App Service expects port 80/8080 and probes it; app listens on 3001 | App setting **`WEBSITES_PORT=3001`** and `PORT=3001`; the app already reads `process.env.PORT` |
+| Oryx rebuilds on the server | App Service tries to `npm install`/build a TypeScript project in a read-only or slow sandbox, errors like "build failed" | Workflow builds and sends a ready zip; App setting **`SCM_DO_BUILD_DURING_DEPLOYMENT=false`** |
+| Prisma client missing | `@prisma/client` was not generated for the server's Node version | Workflow runs `npx prisma generate` on **Node 22** before zipping the generated client inside `node_modules` |
+| Database never migrated / migration history cannot replay | "Table does not exist" or a migration error | `start:prod` runs `migrateProduction.js`: on an empty database it applies `prisma/baseline.sql` and marks the 17 historical migrations as applied, then runs `migrate deploy` (verified end-to-end on an empty database) |
+| Missing environment variables | Crash at boot (`JWT_SECRET is required`, Prisma "Environment variable not found: DATABASE_URL") | Full list in Step 5; nothing else is needed |
+| Postgres firewall | `P1001: Can't reach database server` | Step 4 enables "Allow public access from any Azure service" + your own IP while bootstrapping |
+| Database user/DB wrong | Auth failure | Connection string is copied from the portal and uses the `medicore` database you create in Step 4 |
+| SSL required | "no pg_hba.conf entry … SSL off" | Connection string carries `?schema=public&sslmode=require` |
+| CORS error in browser | `No 'Access-Control-Allow-Origin' header` | `CORS_ORIGIN` lists both `https://task-app.online` and `https://www.task-app.online` |
+| Cold start / app unloaded | First visit after idle takes 30–60 s or errors | **Always on = On** (needs Basic B1 or higher) |
+| Frontend routes 404 on refresh | Static host looks for `/login` on disk | `public/staticwebapp.config.json` navigation fallback |
 
 ---
 
-### Step 1 — Database (Supabase — recommended free option)
+## 5. Before you start (10 minutes)
 
-1. Go to **https://supabase.com** → Create account → New Project
-2. Note your connection string: `postgresql://postgres:[PASSWORD]@[HOST]:5432/postgres`
-3. Update `patient-emr-backend/.env`:
-   ```
-   DATABASE_URL=postgresql://postgres:[PASSWORD]@[HOST]:5432/postgres
-   ```
-4. Run migrations:
+1. **Merge the pull request.** The deployment workflows run on pushes to **`lemon/saas-platform`**. Open PR #2 on GitHub (`laoluafolami/patient-emr`) and merge it (or otherwise get `lemon/platform-mfa-reset` into `lemon/saas-platform`).
+2. **Tools on your computer:** a browser, a terminal and Node 22 for the bootstrap step. No `az` CLI is required — every step below is in the Azure portal.
+3. **Generate three secrets now** (run this in your terminal and keep the output in a password manager):
    ```bash
-   cd patient-emr-backend
-   npx prisma migrate deploy
-   npx ts-node prisma/seed.ts
+   openssl rand -hex 48   # use as JWT_SECRET
+   openssl rand -hex 48   # use as MFA_ENCRYPTION_KEY  (keep it forever — changing it breaks every enrolled MFA device)
+   openssl rand -base64 24 # use as the Postgres admin password (no URL-unsafe characters, or URL-encode it)
    ```
+4. Sign in to **https://portal.azure.com** with the account that has the $100 balance. Top-right → **Subscriptions** and check the credit is visible.
 
 ---
 
-### Step 2 — Backend (Render)
+## 6. Step-by-step in the Azure portal
 
-1. Go to **https://render.com** → Sign up → New Web Service
-2. Connect your GitHub repository
-3. Configure:
-   - **Root Directory**: `patient-emr-backend`
-   - **Build Command**: `npm install && npx prisma generate && npm run build`
-   - **Start Command**: `npm start`
-   - **Environment**: Node
-4. Add environment variables (from your `.env` file):
-   ```
-   DATABASE_URL=<your supabase connection string>
-   JWT_SECRET=<strong random string>
-   JWT_EXPIRATION=8h
-   CORS_ORIGIN=https://your-netlify-app.netlify.app
-   FRONTEND_URL=https://your-netlify-app.netlify.app
-   NODE_ENV=production
-   ```
-5. Deploy → note your backend URL (e.g. `https://patient-emr-api.onrender.com`)
+### Step 1 — Resource group (puts everything in one folder you can delete later)
 
----
+1. Search **Resource groups** → **Create**.
+2. Subscription: your subscription. Resource group name: **`medicore-prod`**. Region: **South Africa North**.
+3. **Review + create** → **Create**.
 
-### Step 3 — Frontend (Netlify)
+Why: every resource in the same group and region; billing reports per group; deleting the group later removes everything.
 
-1. Go to **https://netlify.com** → Sign up → Add new site → Import from Git
-2. Configure:
-   - **Base directory**: `patient-emr-frontend`
-   - **Build command**: `npm run build`
-   - **Publish directory**: `patient-emr-frontend/build`
-3. Add environment variables:
-   ```
-   REACT_APP_API_URL=https://patient-emr-api.onrender.com/api
-   REACT_APP_JWT_STORAGE_KEY=emr_auth_token
-   ```
-4. Add a `_redirects` file for React Router:
-   ```
-   /*  /index.html  200
-   ```
-5. Deploy
+### Step 2 — Budget alert (do this before you create anything that costs money)
 
----
+1. Search **Cost Management + Billing** → **Budgets** → **Add**.
+2. Scope: subscription (or the `medicore-prod` resource group). Name `medicore-monthly`, amount **$80** (your $100 safety line), reset monthly.
+3. Alerts at 50 % and 80 % → email yourself. **Create**.
 
-## Production Deployment (Hostinger Business)
+### Step 3 — The API web app (App Service)
 
-### Prerequisites
-- Hostinger Business hosting plan
-- Node.js support enabled (contact Hostinger support if needed)
-- SSH access to your hosting account
+1. Search **App Services** → **Create** → **Web App**.
+2. Basics:
+   - Resource group `medicore-prod`, Name **`medicore-emr-api`** (the URL becomes `https://medicore-emr-api.azurewebsites.net`; it is unique worldwide — add a short suffix if Azure says it is taken, and use that name everywhere below).
+   - Publish: **Code**. Runtime stack: **Node 22 LTS**. Operating system: **Linux**. Region: South Africa North.
+   - Pricing plan: **Create new**, name `medicore-plan`, **Basic B1** (≈ $17.70/month). Do not pick Free (no Always on, no custom TLS) or Premium.
+3. **Review + create** → **Create**, wait for "Your deployment is complete", then **Go to resource**.
 
----
+### Step 4 — The database (PostgreSQL Flexible Server)
 
-### Step 1 — Database Setup on Hostinger
+1. Search **Azure Database for PostgreSQL servers** → **Create** → **Flexible server**.
+2. Basics:
+   - Resource group `medicore-prod`; Server name **`medicore-pg`** (becomes `medicore-pg.postgres.database.azure.com`); Region South Africa North.
+   - PostgreSQL version: the default **16** is fine.
+   - Workload type: **Development** (this selects Burstable **B1ms**). Storage **32 GB**. Compute + storage → check it says *Burstable, B1ms, 32 GiB*.
+   - Authentication: **PostgreSQL authentication only**. Admin username **`medicoreadmin`**; password: the one you generated. **Write both down.**
+3. Networking: Public access **(Allowed IP addresses)**. Tick **Allow public access from any Azure service within Azure to this server** (App Service talks to it from an Azure address; without this you get `P1001`). Leave "Enable TLS" alone (TLS is on by default). Add your own computer's IP only if you choose the local bootstrap in Step 8.
+4. Backups: leave **point-in-time restore** enabled; set retention to **14 days** (allowed 7–35).
+5. **Review + create** → **Create**. When done → **Go to resource** → **Databases** (left menu) → **Add** → name **`medicore`** → **Save**.
 
-1. Log in to **hPanel** → Databases → MySQL/PostgreSQL
-2. Create a new PostgreSQL database:
-   - Database name: `patient_emr_db`
-   - Note the host, username, and password
-3. Update your production `.env`:
-   ```
-   DATABASE_URL=postgresql://[USER]:[PASSWORD]@[HOST]:5432/patient_emr_db
-   ```
-
----
-
-### Step 2 — Backend Deployment
-
-1. SSH into your Hostinger server:
-   ```bash
-   ssh username@your-domain.com
-   ```
-2. Clone your repository:
-   ```bash
-   git clone https://github.com/your-username/patient-emr.git
-   cd patient-emr/patient-emr-backend
-   ```
-3. Install dependencies and build:
-   ```bash
-   npm install
-   npx prisma generate
-   npx prisma migrate deploy
-   npx ts-node prisma/seed.ts
-   npm run build
-   ```
-4. Create production `.env` with all variables
-5. Start with PM2 (process manager):
-   ```bash
-   npm install -g pm2
-   pm2 start dist/index.js --name "emr-backend"
-   pm2 save
-   pm2 startup
-   ```
-6. Configure Nginx reverse proxy to forward port 3001
-
----
-
-### Step 3 — Frontend Deployment
-
-1. Build locally:
-   ```bash
-   cd patient-emr-frontend
-   REACT_APP_API_URL=https://your-domain.com/api npm run build
-   ```
-2. Upload the `build/` folder to your Hostinger `public_html` directory via:
-   - File Manager in hPanel, or
-   - FTP/SFTP client (FileZilla)
-3. Add `.htaccess` for React Router:
-   ```apache
-   Options -MultiViews
-   RewriteEngine On
-   RewriteCond %{REQUEST_FILENAME} !-f
-   RewriteRule ^ index.html [QSA,L]
-   ```
-
----
-
-## Environment Variables Reference
-
-### Backend (`.env`)
-```env
-NODE_ENV=production
-PORT=3001
-DATABASE_URL=postgresql://user:pass@host:5432/dbname
-JWT_SECRET=your-super-secret-key-minimum-32-chars
-JWT_EXPIRATION=8h
-CORS_ORIGIN=https://your-frontend-domain.com
-FRONTEND_URL=https://your-frontend-domain.com
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
-SMTP_FROM="MediCore EMR <noreply@your-domain.com>"
+Your connection string (make it one line, keep the quotes out):
 ```
-
-### Frontend (`.env.production`)
-```env
-REACT_APP_API_URL=https://your-backend-domain.com/api
-REACT_APP_JWT_STORAGE_KEY=emr_auth_token
+postgresql://medicoreadmin:<password>@medicore-pg.postgres.database.azure.com:5432/medicore?schema=public&sslmode=require
 ```
+If the password contains `@ : / ? # %`, URL-encode those characters or simply regenerate a password with letters and digits only.
 
----
+### Step 5 — App Service configuration (this is the part that makes it work)
 
-## Post-Deployment Checklist
+Open **medicore-emr-api** → **Settings → Environment variables → App settings**. Add each row with **+ Add**:
 
-- [ ] Database migrations applied
-- [ ] Seed data created (admin user)
-- [ ] Backend health check responds: `GET /health`
-- [ ] Frontend loads at your domain
-- [ ] Login works with `admin@emr.health`
-- [ ] HTTPS/SSL certificate active
-- [ ] CORS configured correctly
-- [ ] Email sending works (test password reset)
-- [ ] All 4 role dashboards accessible
-
----
-
-## Default Login Credentials
-
-> **Change these immediately after first login!**
-
-| Role | Email | Password |
+| Name | Value | Why |
 |---|---|---|
-| Admin | `admin@emr.health` | `Admin@EMR2024!` |
-| Doctor | `dr.smith@emr.health` | `Doctor@EMR2024!` |
-| Nurse | `nurse.johnson@emr.health` | `Nurse@EMR2024!` |
-| Patient | `patient.doe@example.com` | `Patient@EMR2024!` |
+| `NODE_ENV` | `production` | Production behaviour, no verbose query logs |
+| `PORT` | `3001` | The API listens on 3001 |
+| `WEBSITES_PORT` | `3001` | Tells App Service which port to probe |
+| `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` | **Do not** let Oryx rebuild the ready zip (prevents most deploy errors) |
+| `WEBSITE_RUN_FROM_PACKAGE` | `1` | Mount the deployed zip read-only; boots faster and avoids file-lock errors |
+| `DATABASE_URL` | the connection string from Step 4 | Prisma |
+| `JWT_SECRET` | your 96-character hex string | Signs login tokens |
+| `JWT_EXPIRATION` | `8h` | Token lifetime |
+| `MFA_ENCRYPTION_KEY` | your other 96-character hex string | Encrypts MFA secrets; never change it |
+| `CORS_ORIGIN` | `https://task-app.online,https://www.task-app.online` | Which browser origins may call the API |
+| `FRONTEND_URL` | `https://task-app.online` | Links in invite/reset emails |
+| `API_URL` | `https://api.task-app.online` | Public URL of the API |
+| `SMTP_HOST` | `smtp.resend.com` | Resend SMTP |
+| `SMTP_PORT` | `587` | STARTTLS port |
+| `SMTP_SECURE` | `false` | `true` only for port 465 |
+| `SMTP_USER` | `resend` | Resend's fixed SMTP username |
+| `SMTP_PASSWORD` | your Resend API key (`re_…`) | Resend password; **not** your Azure password |
+| `SMTP_FROM` | `"MediCore EMR" <noreply@task-app.online>` | From address (domain must be verified in Resend) |
+| `PAYSTACK_SECRET_KEY` | `sk_live_…` (later) | Card checkout stays disabled while empty |
+| `SESSION_TIMEOUT` | `28800000` | 8-hour session |
+| `LAB_UPLOAD_DIR` | `/home/medicore/uploads/lab-results` | Uploaded labs on the persistent `/home` share, outside the deployed code so a redeploy does not wipe them |
+| `EXPORT_DIR` | `/home/medicore/uploads/exports` | Tenant export zips, same reason |
+
+Then **Configuration → General settings**:
+- **Startup Command:** `npm run start:prod`
+- **Always on:** **On**
+- **HTTPS Only:** **On**
+- **Health check:** leave off for now (optional `/health` later).
+- **Scale:** leave at **1 instance** (manual). Do not enable autoscale (§7 explains why).
+
+Click **Save** (the app restarts).
+
+> **Where does the zip land?** With `WEBSITE_RUN_FROM_PACKAGE=1` the package is mounted read-only at `/home/site/wwwroot`. That is fine because the app never writes into its code folder — uploads and exports go to `/home/medicore/...` as set above. `/home` is storage-backed and survives restarts and redeploys.
+
+### Step 6 — GitHub secret for the API, then deploy it
+
+1. In the Azure portal, open **medicore-emr-api → Overview → Get publish profile** (top bar). A `.PublishSettings` file downloads. Open it in a text editor and copy **the whole file content**.
+   - If Azure answers **"Basic authentication is disabled"**: go to **medicore-emr-api → Configuration → General settings**, set **SCM Basic Auth Publishing Credentials** to **On** (and **FTP Basic Auth Publishing Credentials** to **On**), click **Save**, wait for the restart, then come back to Overview → **Get publish profile**. Newer App Services turn this off by default. The GitHub deploy needs it on while you use a publish profile; the more secure long-term alternative is OIDC sign-in (`azure/login` with a federated credential) instead of the profile.
+2. GitHub → `laoluafolami/patient-emr` → **Settings → Secrets and variables → Actions → New repository secret**:
+   - Name: **`AZURE_WEBAPP_PUBLISH_PROFILE`** → paste the file → **Add secret**.
+3. Trigger the deploy: push anything to `lemon/saas-platform` (for example merge PR #2), or GitHub → **Actions → Deploy backend (Azure App Service) → Run workflow → branch `lemon/saas-platform`**.
+4. Watch the run: *Build & zip* then *Deploy to Azure Web App*. Green check = deployed.
+5. First request: open `https://medicore-emr-api.azurewebsites.net/health` in a browser. You should see `{"status":"ok",…,"environment":"production"}`. On the **very first boot** the log stream shows:
+   ```
+   Empty database — creating the schema from prisma/baseline.sql and recording the existing migrations as applied.
+   Database state: fresh. Applying any pending migrations…
+   No pending migrations to apply.
+   ✓ Server running on port 3001
+   ```
+   (The server does not open port 3001 to the internet; Azure only exposes 80/443 and forwards to it. If the `/health` call times out, wait a minute and open **Log stream** under Monitoring to see the boot lines.)
+
+### Step 7 — DNS on Azure (one place for every record)
+
+1. Search **DNS zones** → **Create**. Resource group `medicore-prod`, name **`task-app.online`**, region Global. **Review + create**.
+2. Open the zone and note the **four name servers** (NS records) shown on the Overview page.
+3. At the company where you bought `task-app.online` (registrar), find **Nameservers / Custom DNS** and replace the existing ones with those four. Propagation usually takes minutes, can take a few hours. Until it finishes, later custom-domain validation will stay "Pending".
+4. In the DNS zone add records as you reach Steps 9 and 10. (Resend's two records for email verification can be added here too — copy them from Resend → Domains.)
+
+### Step 8 — Create your platform-owner account (one time)
+
+The database is now full of empty tables. Create the owner login and the launch plans with the prepared bootstrap script. Pick **one** of these:
+
+**A — from the Azure portal SSH (easiest, no firewall change).** Open **medicore-emr-api → Development Tools → SSH** → wait for "Connecting…" → type:
+
+```bash
+cd /home/site/wwwroot
+PLATFORM_OWNER_EMAIL='you@your-real-email.com' \
+PLATFORM_OWNER_PASSWORD='YourStrongPass#2026' \
+PLATFORM_OWNER_FIRST_NAME='Olaolu' \
+PLATFORM_OWNER_LAST_NAME='Afolami' \
+PLATFORM_SUPPORT_EMAIL='support@task-app.online' \
+node dist/scripts/bootstrapProduction.js
+```
+
+The password must pass the policy: at least 8 characters with an uppercase letter, a lowercase letter, a number and a special character. The output is JSON: `"ownerAccount": "created"`, plans `STARTER, GROWTH, PRO`, and the settings created. Running it again is safe — it reports existing items and creates no duplicates. (The password stays in that SSH session's history; clear it with `history -c` afterwards.)
+
+**B — from your own computer.** In Azure: **medicore-pg → Networking → Add current client IP address → Save**; then locally in `patient-emr/patient-emr-backend`:
+
+```bash
+DATABASE_URL='postgresql://medicoreadmin:…@medicore-pg.postgres.database.azure.com:5432/medicore?sslmode=require' \
+PLATFORM_OWNER_EMAIL='you@your-real-email.com' PLATFORM_OWNER_PASSWORD='YourStrongPass#2026' \
+npx ts-node src/scripts/bootstrapProduction.ts
+```
+and afterwards remove your IP from the firewall.
+
+### Step 9 — Custom domain for the API: `api.task-app.online`
+
+1. In the Azure DNS zone (`task-app.online`) → **+ Record set**: Name **`api`**, Type **CNAME**, value/alias target **`medicore-emr-api.azurewebsites.net`** (use your exact web app hostname). TTL 3600 → **OK**.
+2. Wait 5–10 minutes (check `https://api.task-app.online/health` in a browser — a certificate warning is expected until the next step).
+3. Open **medicore-emr-api → Settings → Custom domains → + Add custom domain**. Enter `api.task-app.online`. Azure verifies the CNAME (takes seconds; if it says not verified, wait a few minutes). **Validate → Add**.
+4. The row shows a warning "no certificate bound". Click **Add binding**, choose **Managed certificate** (free, auto-renewed), **Add**. When the status reads **Healthy**, `https://api.task-app.online/health` shows the JSON without warnings.
+
+Also add `www.task-app.online` as a custom domain to the same web app? No — the website lives on the Static Web App; the API only needs `api.`.
+
+### Step 10 — The frontend (Static Web App)
+
+1. Search **Static Web Apps** → **Create**.
+2. Resource group `medicore-prod`; Name **`medicore-emr-web`**; Plan type **Free**; Region: pick **West Europe** (Static Web Apps is not offered in South Africa North; the CDN serves from points of presence worldwide, so this is normal).
+3. Deployment source: **Other** (the GitHub Action uploads the build; letting the portal add its own workflow would conflict).
+4. **Review + create** → **Go to resource** → **Manage deployment token** → copy the token.
+5. GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**: name **`AZURE_STATIC_WEB_APPS_API_TOKEN`**, paste the token.
+6. GitHub → **Actions → Deploy frontend (Azure Static Web Apps) → Run workflow → branch `lemon/saas-platform`**. When green, open the site's default URL (Overview → URL, `https://<random-name>.azurestaticapps.net`). You should see the MediCore landing page, pricing loaded from the API, and the tour video.
+7. Custom domains: **medicore-emr-web → Settings → Custom domains → + Add**:
+   - Enter **`www.task-app.online`**. The blade shows a CNAME target value. In the Azure DNS zone add: Name **`www`**, Type **CNAME**, target = the value shown → **Validate → Add**.
+   - Enter **`task-app.online`** (the apex). For validation Azure asks for a TXT record: Name **`_dnsauth`**, Type **TXT**, value = the token shown on the validation pane → **Validate**. For routing the apex, in the Azure DNS zone create a record set **Name** empty (the apex), **Type A**, tick **Alias record set**, **Alias type: Azure DNS record**, and choose the `www` CNAME record from the dropdown. (If the portal shows different values or steps, follow what the portal displays — it is the source of truth.)
+   - A managed certificate is issued automatically; status becomes **Healthy** in a few minutes.
+8. Make `https://task-app.online` the canonical place users land (the www record works too; both are allowed by CORS).
+
+**Resend DNS:** in Resend → Domains → Add `task-app.online`, then in the Azure DNS zone add the exact records Resend shows (a TXT SPF record on the apex, DKIM CNAME records, optionally MX for replies). Wait until Resend marks the domain **Verified** before relying on invite emails.
+
+### Step 11 — Paystack (when you're ready to take card payments)
+
+1. Paystack dashboard → **Settings → API Keys & Webhooks**.
+2. Copy the **Secret Key** (`sk_live_…`) → Azure App Service → Environment variables → `PAYSTACK_SECRET_KEY` → **Save**.
+3. Webhook URL: **`https://api.task-app.online/api/billing/paystack/webhook`** — paste it into Paystack, save.
+4. Register the three plans in Paystack if you want recurring billing on Paystack's side, and copy each plan code into the `plans` table (`paystackPlanNgn` / `paystackPlanUsd`) via the platform console or a one-off script. Checkout is hidden while `PAYSTACK_SECRET_KEY` is empty; the pricing page itself always works.
 
 ---
 
-## Troubleshooting
+## 7. Good to know before launch (limits of this setup)
 
-**Backend won't start**: Check `DATABASE_URL` is correct and database is accessible.
+- **Single instance only.** The API runs in-process timers (subscription renewals, data-lifecycle purge, the 25-second realtime SSE heartbeat), so scaling to 2+ instances would run each job twice and split realtime connections. Keep *Instance count = 1* (manual). If you later need more capacity, the changes are: move timers to a queue/worker and uploads to Azure Blob Storage.
+- **Uploads and exports live on `/home`.** They survive restarts and redeploys because they are outside the deployed zip (`LAB_UPLOAD_DIR=/home/medicore/uploads/lab-results`, `EXPORT_DIR=/home/medicore/uploads/exports`). They are not in the database backups below — include `/home/medicore/uploads` in your periodic off-site copy. Export zips delete themselves after 72 hours.
+- **Every backend deploy restarts the API** (a few seconds of downtime). Deploy outside clinic hours.
+- **The database is reachable from any Azure service** (firewall rule) — it is still password + TLS protected. For tighter security later, use a VNet with a private endpoint and a Key Vault–stored connection string.
+- **No demo seed in production.** Never run `prisma/seed.ts` (it creates well-known accounts). The bootstrap script in Step 8 is the only seed.
 
-**Login fails**: Ensure seed ran successfully. Check backend logs for errors.
+---
 
-**CORS errors**: Verify `CORS_ORIGIN` in backend `.env` matches your frontend URL exactly.
+## 8. Monitoring and cost guardrails
 
-**Frontend shows blank page**: Check `REACT_APP_API_URL` points to your running backend.
+- **Budget**: Step 2 alert at $80. Check **Cost Management → Cost analysis** monthly; filter by resource group `medicore-prod`.
+- **API logs**: App Service → **Monitoring → Log stream** for live output; **App Service logs** → enable *Application logging (File system)* for the last 24 h. Failed requests are in **Diagnose and solve problems → Availability and Performance**.
+- **Uptime**: once the app has booted cleanly, set App Service → **Health check** = `/health` (Azure pings it and replaces unhealthy instances). Optionally create an **Application Insights** resource (pay-per-GB; small at launch) from the App Service blade.
+- **Database**: `medicore-pg` → **Monitoring** shows CPU, memory, connections, storage. Stay well under 32 GB.
+- **Alerts**: `medicore-emr-api → Alerts → Create → Signal: Http 5xx` (> 5 in 5 minutes) and `medicore-pg → Alerts → CPU > 80 %`; email yourself.
+- **Frontend**: Static Web Apps → **Diagnose and solve problems**; no server to babysit.
 
-**Emails not sending**: Configure SMTP settings. For Gmail, use an App Password (not your regular password).
+---
+
+## 9. Backups, restore and data retention
+
+MediCore is a shared-database, multi-tenant platform: every clinic's rows live in the same PostgreSQL schema, isolated by `organisationId`. **Per-clinic database backups are not possible** — backups protect the whole platform and are the **platform owner's** duty. A clinic that wants its own copy takes a **tenant export** from Admin → Data & Privacy (one zip with CSV, JSON, FHIR R4 NDJSON and uploaded lab files; link valid 72 hours). This is the controller/processor split expected under the NDPA/NDPR and GDPR.
+
+### What Azure gives you out of the box
+
+| Item | Setting |
+|---|---|
+| Automated full backups + transaction logs | **Point-in-time restore** on `medicore-pg` (on by default), set in Step 4 |
+| Retention window | 7–35 days; set **14 days** (or 35 if the budget allows) |
+| Restore | `medicore-pg → Restore` → choose *Point-in-time* and a timestamp → creates a new server → test it, then point `DATABASE_URL` at it (or restore under maintenance) |
+| RPO / RTO target | 5–15 minutes / ≤ 4 hours |
+
+### Off-site copy with the repository script
+
+The Azure backups live in Azure. For an independent copy (and to keep the promise of 12 monthly archives), run the existing script from your own computer or anytime on a schedule:
+
+```bash
+cd patient-emr/patient-emr-backend
+DATABASE_URL='postgresql://medicoreadmin:…@medicore-pg.postgres.database.azure.com:5432/medicore?sslmode=require' \
+BACKUP_DIR="$HOME/medicore-backups" BACKUP_PASSPHRASE='a long passphrase kept elsewhere' \
+./scripts/backup-db.sh          # writes an encrypted .dump, verifies it with pg_restore --list, writes .sha256
+```
+
+Variables: `BACKUP_DIR` (default `/var/backups/medicore`), `UPLOAD_DIR` (point it at a copy of `/home/medicore/uploads` downloaded from App Service), `RETENTION_DAILY=35`, `RETENTION_MONTHLY=12`, `BACKUP_PASSPHRASE`, `BACKUP_REMOTE` (`s3://…` or an rclone remote). Use `pg_dump` **16 or newer** locally to match the server.
+
+`./scripts/restore-drill.sh` works the same way against a local PostgreSQL: it restores the dump into a throwaway database, checks the checksum, confirms organisations/users/patient-profiles exist and that migration counts match, then drops it. Record the date and result.
+
+### Restoring the database (disaster recovery runbook)
+
+1. **Declare and inform.** Note the time of the incident (restore target = just before the bad change).
+2. **Stop writes.** App Service → **Stop** (or set an app setting `MAINTENANCE=1` and redeploy) — clients see "temporarily unavailable".
+3. **Restore.** `medicore-pg → Restore → Point-in-time` to the chosen timestamp → new server `medicore-pg-restored`. When ready, either change `DATABASE_URL` in App Service to the restored server and **Save**, or copy data back. Restoring from a dump file: `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction -d <db> <file>.dump` (decrypt with the passphrase first: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in x.dump.enc -out x.dump`).
+4. **Files.** Uploaded lab results live on `/home/medicore/uploads` — if the App Service itself was lost, restore that folder from your off-site copy (scp/sftp through App Service → Advanced Tools → Kudu, or re-upload).
+5. **Migrations.** `start:prod` runs `migrate deploy` on boot; an older backup simply has the migrations that existed then and the newer ones are applied at startup.
+6. **Smoke-test:** `/health` 200, sign in as owner, open a clinic, open a lab result, request a tenant export.
+7. **Re-enable writes** and post an incident note.
+
+### Tenant data: export, closure and deletion
+
+Every clinic admin has **Admin → Data & Privacy** (also reachable from the platform console as **Data requests**):
+
+- **Request export** — requires the admin's password. Builds one zip with `csv/…`, `data.json`, `fhir/*.ndjson` (R4: Patient, Encounter, Observation, MedicationRequest, DiagnosticReport, AllergyIntolerance) and `files/lab-results/…`, plus `README.txt` and `manifest.json`. Passwords, MFA secrets, reset tokens and recovery codes are stripped. Link valid **72 hours** (`EXPORT_TTL_HOURS`), each download logged.
+- **Request closure (exit)** — requires the admin's password and a reason. The clinic becomes **read-only** immediately (can sign in, view and download, but cannot create or edit); an email goes to every clinic admin and the platform owner. It stays read-only for its configured retention period (`dataRetentionDays`: 30, 60 or 90 days). During that window the request can be **withdrawn** or the platform owner can **Restore** it.
+- **After the retention period** the hourly lifecycle job (or the platform owner's **Purge now**) permanently deletes the clinic's rows, removes its uploaded lab files, and keeps only the `organisations` row as the deletion certificate (`status = PURGED`, `purgedAt`); admins and the platform owner receive it by email and it is written to the platform audit trail (`CLINIC_PURGED`).
+- **Legal hold** — the platform owner can place a hold on a closing clinic; automatic purge is skipped until the hold is released.
+- **Export on behalf** — support/owner can queue an export for a locked-out clinic admin; it appears in that admin's Data & Privacy page.
+
+Paid invoices and payment receipts are deleted with the clinic after the retention window; if your jurisdiction requires keeping them longer, archive them to cold storage before purging. Azure automated backups retain a purged clinic's rows until the retention window (14 days) rolls over — say so in your privacy notice and never restore a single purged clinic from backup.
+
+---
+
+## 10. Environment variables reference (production App Service settings)
+
+| Name | Required | Example / notes |
+|---|---|---|
+| `NODE_ENV` | yes | `production` |
+| `PORT` | yes | `3001` |
+| `WEBSITES_PORT` | yes | `3001` (App Service probe port) |
+| `SCM_DO_BUILD_DURING_DEPLOYMENT` | yes | `false` |
+| `WEBSITE_RUN_FROM_PACKAGE` | recommended | `1` |
+| `DATABASE_URL` | yes | `postgresql://medicoreadmin:…@medicore-pg.postgres.database.azure.com:5432/medicore?schema=public&sslmode=require` |
+| `JWT_SECRET` | yes | 96-char hex |
+| `JWT_EXPIRATION` | no | `8h` |
+| `MFA_ENCRYPTION_KEY` | yes | 96-char hex; changing it invalidates all enrolled MFA devices |
+| `CORS_ORIGIN` | yes | `https://task-app.online,https://www.task-app.online` |
+| `FRONTEND_URL` | yes | `https://task-app.online` |
+| `API_URL` | yes | `https://api.task-app.online` |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | for email | `smtp.resend.com` / `587` / `false` |
+| `SMTP_USER` / `SMTP_PASSWORD` | for email | `resend` / your Resend API key |
+| `SMTP_FROM` | for email | `"MediCore EMR" <noreply@task-app.online>` |
+| `PAYSTACK_SECRET_KEY` | for payments | `sk_live_…`; checkout disabled while empty |
+| `LAB_UPLOAD_DIR` | recommended | `/home/medicore/uploads/lab-results` |
+| `EXPORT_DIR` | recommended | `/home/medicore/uploads/exports` |
+| `EXPORT_TTL_HOURS` | no | `72` |
+| `SESSION_TIMEOUT` | no | `28800000` |
+
+The frontend needs only build-time variables, already set inside `.github/workflows/deploy-frontend.yml`:
+`REACT_APP_API_URL=https://api.task-app.online/api`, `REACT_APP_JWT_STORAGE_KEY=emr_auth_token`.
+
+Local development is unchanged: `patient-emr-backend/.env` with `PORT=3001`, `CORS_ORIGIN=http://localhost:3000`, `FRONTEND_URL=http://localhost:3000`; `npm run dev` in the backend and `npm start` in the frontend.
+
+---
+
+## 11. Post-deployment checklist
+
+- [ ] PR #2 merged to `lemon/saas-platform`; both Actions workflows green
+- [ ] Budget alert created ($80)
+- [ ] `https://medicore-emr-api.azurewebsites.net/health` and `https://api.task-app.online/health` return `{"status":"ok"}`
+- [ ] App Service log shows "Database state: fresh … No pending migrations to apply" on first boot
+- [ ] Bootstrap ran: platform owner created, plans STARTER/GROWTH/PRO exist (pricing page on the website loads them)
+- [ ] `https://task-app.online` and `https://www.task-app.online` load the landing page with a valid padlock; refreshing `/login` does not 404
+- [ ] Sign in as the platform owner at `/login` with the bootstrap credentials; MFA enrolment works; sign out and back in
+- [ ] Resend domain verified; invite a test staff member and confirm the email arrives and its link opens `https://task-app.online/accept-invite?...`
+- [ ] Upload a lab result, open it from the patient's record (proves `/home` upload path works)
+- [ ] Request a tenant export from Admin → Data & Privacy and download the zip
+- [ ] App Service: Always on = On, instance count = 1, HTTPS Only = On, startup command `npm run start:prod`
+- [ ] Postgres firewall allows Azure services; point-in-time restore retention 14 days; take one manual restore test into a throwaway server
+- [ ] Off-site `backup-db.sh` run once; restore drill PASS on local PostgreSQL
+- [ ] Paystack secret + webhook `https://api.task-app.online/api/billing/paystack/webhook` configured before taking payments
+
+---
+
+## 12. Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| **Deploy fails in GitHub Actions** | Open the failed step. `AZURE_WEBAPP_PUBLISH_PROFILE` secret missing or pasted with braces/extra text → download the publish profile again. `AZURE_STATIC_WEB_APPS_API_TOKEN` missing → copy again from Static Web App → Manage deployment token |
+| **App starts then "Application Error" / 502 on Azure hostname** | App Service → **Log stream**. Common lines: `P1001` → Postgres firewall not allowing Azure services, or wrong host in `DATABASE_URL`; `P1000 authentication failed` → password mismatch; `Environment variable not found: DATABASE_URL` → setting missing or not saved; `JWT_SECRET` → missing |
+| **Deploy "succeeds" but old code runs** | The workflow only triggers on paths `patient-emr-backend/**` (or `patient-emr-frontend/**`); use **Run workflow** manually. Confirm the deployment log says the zip was uploaded |
+| **App Service says "didn't respond to HTTP pings on port …"** | `WEBSITES_PORT=3001` and `PORT=3001` must both exist; Startup Command exactly `npm run start:prod`; wait for the first boot (baseline creation takes ~1–2 minutes on the empty DB) |
+| **CORS error in browser console** | `CORS_ORIGIN` must contain exactly `https://task-app.online,https://www.task-app.online` (no spaces needed, trailing slash not needed). Save → the app restarts |
+| **Custom domain stays "Pending"** | DNS has not propagated yet; check with `nslookup api.task-app.online`. The registrar nameservers must have been changed to the Azure DNS zone's four NS records |
+| **Static site shows blank page** | Open browser dev tools → Network: if API calls go to `localhost` or fail, the frontend was built without `REACT_APP_API_URL` (it is set in the workflow — re-run it) |
+| **Refresh on `/login` gives 404** | `staticwebapp.config.json` must be in the built output: it lives in `public/` and is copied to `build/` |
+| **Emails not arriving** | Resend → Emails log (status "delivered" vs "bounced"); domain must be Verified in Resend with its DNS records in the Azure zone; `SMTP_PASSWORD` must be the Resend API key, `SMTP_USER=resend`; `SMTP_FROM` must use the verified domain |
+| **Pricing section empty** | Backend log; `GET https://api.task-app.online/api/public/plans` should list STARTER/GROWTH/PRO — run the bootstrap (Step 8) if not |
+| **Database slow / connection errors under load** | B1ms has ~35 max connections; keep instance count 1. Check Postgres metrics for CPU |
+
+---
+
+## 13. Rolling back a bad deploy
+
+- **Code**: GitHub → Actions → the last good run → **Re-run all jobs** (re-deploys that commit), or revert the commit on `lemon/saas-platform` and let the workflow run.
+- **Data**: `medicore-pg → Restore → Point-in-time` (see §9). Restoring creates a new server — nothing is overwritten in place.
+- **Everything**: delete the `medicore-prod` resource group when you no longer need it; it removes all billable resources created here (DNS zone, database, App Service, Static Web App). Your domain stays registered at your registrar — switch its nameservers back if you move elsewhere.
+

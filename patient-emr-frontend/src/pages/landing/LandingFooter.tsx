@@ -39,10 +39,10 @@ export const LandingFooter: React.FC = () => {
     {
       title: 'Legal',
       links: [
-        { label: 'Privacy Policy', href: '#' },
-        { label: 'Terms of Service', href: '#' },
-        { label: 'HIPAA Notice', href: '#' },
-        { label: 'Cookie Policy', href: '#' },
+        { label: 'Privacy Notice', href: '/privacy' },
+        { label: 'Terms of Service', href: '/terms' },
+        { label: 'Data Processing Agreement', href: '/dpa' },
+        { label: 'Cookies', href: '/privacy#cookies' },
       ],
     },
   ];

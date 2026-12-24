@@ -6,6 +6,8 @@ import { runUnscoped } from '../lib/tenant';
 import { authenticate, authorize } from '../middleware/auth';
 import { ApiError } from '../middleware/errorHandler';
 import { validateEmail, validateName, validatePassword, sanitizeString } from '../utils/validation';
+import { sendEmail, emailTemplates } from '../utils/email';
+import { logActivity } from '../middleware/activityLogger';
 import {
   ALL_FEATURES,
   PLATFORM_ORGANISATION_ID,
@@ -267,7 +269,15 @@ router.get(
       prisma.platformAuditLog.findMany({ where: { targetId: org.id }, orderBy: { createdAt: 'desc' }, take: 12 }),
       prisma.platformWebhookEvent.count({ where: { status: 'PROCESSED' } }),
     ]);
-    const staff = await prisma.user.findMany({ where: { organisationId: org.id }, orderBy: { createdAt: 'asc' }, select: { id: true, email: true, firstName: true, lastName: true, role: true, status: true, createdAt: true } });
+    const staffRows = await prisma.user.findMany({
+      where: { organisationId: org.id },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true, email: true, firstName: true, lastName: true, role: true, status: true, createdAt: true, mfaEnabled: true,
+        _count: { select: { recoveryCodes: { where: { usedAt: null } } } },
+      },
+    });
+    const staff = staffRows.map(({ _count, ...u }) => ({ ...u, recoveryCodesRemaining: _count.recoveryCodes }));
     // Consultations are counted through visits of this clinic (consultation has no organisationId of its own).
     const consultationCount = consultations.length
       ? await prisma.consultation.count({ where: { visitId: { in: consultations.map((v) => v.id) } } })
@@ -347,6 +357,75 @@ router.post(
     }
     await logPlatformAudit(req, 'CLINIC_REACTIVATED', 'organisation', org.id, { status });
     ok(res, { status });
+  })
+);
+
+/**
+ * Best-effort platform email. In local development the message lands in the Ethereal test inbox,
+ * so wait for it and hand back the preview link; real SMTP delivery stays off the request path.
+ */
+const deliverPlatformEmail = async (to: string, template: { subject: string; html: string; text?: string }): Promise<string | null> => {
+  const usesTestInbox = process.env.NODE_ENV !== 'production' && !process.env.SMTP_HOST;
+  const send = () => sendEmail({ to, subject: template.subject, html: template.html, text: template.text });
+  try {
+    if (process.env.NODE_ENV === 'development' && usesTestInbox) return await send();
+    void send().catch((err) => console.error('Failed to send platform email:', err instanceof Error ? err.message : err));
+    return null;
+  } catch (err) {
+    console.error('Failed to send platform email:', err instanceof Error ? err.message : err);
+    return null;
+  }
+};
+
+/**
+ * POST /api/platform/clinics/:id/admins/:userId/reset-mfa
+ * Owner-only break-glass for a clinic administrator who lost their authenticator and recovery codes:
+ * turns MFA off, revokes their sessions and clears any lockout, then emails them and records the
+ * reset in the platform audit log and the clinic's own activity log.
+ */
+router.post(
+  '/clinics/:id/admins/:userId/reset-mfa',
+  ownerOnly,
+  unscoped(async (req, res) => {
+    const org = await findClinic(req.params.id);
+    const target = await prisma.user.findFirst({
+      where: { id: req.params.userId, organisationId: org.id },
+      select: { id: true, email: true, firstName: true, lastName: true, role: true, mfaEnabled: true },
+    });
+    if (!target) throw new ApiError(404, 'That account does not belong to this clinic.');
+    if (target.role !== UserRole.ADMIN) throw new ApiError(400, 'Only clinic administrator accounts can be reset from the platform console.');
+    if (!target.mfaEnabled) throw new ApiError(400, 'Two-factor authentication is not enabled for this account.');
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!password) throw new ApiError(400, 'Enter your own password to confirm this reset.');
+    const actor = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { password: true } });
+    if (!actor || !(await bcrypt.compare(password, actor.password))) {
+      throw new ApiError(403, 'Your password is incorrect.');
+    }
+
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: target.id },
+        data: { mfaEnabled: false, mfaSecret: null, mfaPendingSecret: null, failedLoginAttempts: 0, lockedUntil: null },
+      }),
+      prisma.mfaRecoveryCode.deleteMany({ where: { userId: target.id } }),
+      prisma.session.deleteMany({ where: { userId: target.id } }),
+    ]);
+
+    const clinicName = org.displayName || org.name;
+    await logPlatformAudit(req, 'CLINIC_ADMIN_MFA_RESET', 'user', target.id, {
+      email: target.email, organisationId: org.id, clinic: clinicName,
+    });
+    await logActivity(req.user!.userId, 'ADMIN_MFA_RESET', 'users', target.id, {
+      targetEmail: target.email, by: 'platform_owner', actorEmail: req.user!.email,
+    }, req, org.id);
+
+    const emailPreviewUrl = await deliverPlatformEmail(target.email, emailTemplates.mfaResetBySupport(target.firstName, clinicName));
+    ok(res, {
+      message: `Two-factor authentication has been reset for ${target.firstName} ${target.lastName}. They were signed out and notified by email.`,
+      emailSent: true,
+      emailPreviewUrl,
+    });
   })
 );
 

@@ -8,6 +8,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 
 // Landing page
 import LandingPage from './pages/landing/LandingPage';
+import { TermsPage, PrivacyPage, DpaPage } from './pages/legal/LegalPages';
 
 // Auth pages
 import LoginPage from './pages/auth/LoginPage';
@@ -47,6 +48,9 @@ function App() {
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/accept-invite" element={<AcceptInvitePage />} />
             <Route path="/signup" element={<SignupPage />} />
+            <Route path="/terms" element={<TermsPage />} />
+            <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/dpa" element={<DpaPage />} />
 
             {/* Smart dashboard redirect — routes by role */}
             <Route

@@ -247,23 +247,11 @@ npm test -- --testPathPattern="\.pbt\.test\.tsx$"
 
 ## 🚀 Deployment
 
-### Netlify (Development)
+Production is hosted on **Azure Static Web Apps** at `https://task-app.online` (free plan, custom domain, managed TLS). Every push to `lemon/saas-platform` that touches `patient-emr-frontend/**` builds the app and uploads `build/` through `.github/workflows/deploy-frontend.yml`; the workflow sets `REACT_APP_API_URL=https://api.task-app.online/api` at build time.
 
-1. Connect your Git repository to Netlify
-2. Set build command: `npm run build`
-3. Set publish directory: `build`
-4. Add environment variables in Netlify dashboard
-5. Deploy
-
-### Production
-
-For production deployment to Hostinger:
-
-1. Build the application: `npm run build`
-2. Upload the `build` folder to your hosting
-3. Configure server to serve `index.html` for all routes
-4. Set up SSL certificate
-5. Configure environment variables
+- Client-side routing on refresh is handled by `public/staticwebapp.config.json` (copied into `build/`).
+- Local production build: `CI=false npm run build` (the project has pre-existing lint warnings that fail CI mode).
+- Full Azure walkthrough (API, database, DNS, Resend email, Paystack): [`../DEPLOYMENT.md`](../DEPLOYMENT.md)
 
 ## 📚 Component Library
 

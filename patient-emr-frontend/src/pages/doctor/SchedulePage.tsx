@@ -12,6 +12,7 @@ import {
   motion,
   staggerContainer,
 } from '../../components/motion';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 import { BookingModal } from '../../components/scheduling/BookingModal';
 import { LeaveDialog } from '../../components/scheduling/LeaveDialog';
 import { WaitlistPanel } from '../../components/scheduling/WaitlistPanel';
@@ -73,6 +74,7 @@ export const SchedulePage: React.FC = () => {
   const { data: doctorsData } = useApi<AppointmentDoctor[]>(() => appointmentService.doctors(), []);
   const [showLeave, setShowLeave] = useState(false);
   const [leaveBusyId, setLeaveBusyId] = useState<string | null>(null);
+  const [leaveTarget, setLeaveTarget] = useState<DoctorLeave | null>(null);
   const [waitlistBooking, setWaitlistBooking] = useState<WaitlistEntry | null>(null);
 
   const today = useMemo(() => new Date(), []);
@@ -119,10 +121,9 @@ export const SchedulePage: React.FC = () => {
     setLeaveBusyId(leave.id);
     try {
       await schedulingService.cancelLeave(leave.id);
+      setLeaveTarget(null);
       success('Time off cancelled — those days are open for booking again.');
       await reloadLeaves();
-    } catch (err) {
-      toastError(apiMessage(err, 'Could not cancel time off.'));
     } finally {
       setLeaveBusyId(null);
     }
@@ -329,7 +330,7 @@ export const SchedulePage: React.FC = () => {
                     </div>
                     <button
                       disabled={leaveBusyId === leave.id}
-                      onClick={() => handleCancelLeave(leave)}
+                      onClick={() => setLeaveTarget(leave)}
                       className="px-3 py-1.5 rounded-xl text-xs font-semibold text-error-600 dark:text-error-400 bg-error-50 dark:bg-error-950/20 hover:bg-error-100 dark:hover:bg-error-950/40 disabled:opacity-50 transition-colors flex-shrink-0"
                     >
                       {leaveBusyId === leave.id ? 'Cancelling…' : 'Cancel leave'}
@@ -376,6 +377,24 @@ export const SchedulePage: React.FC = () => {
           entry={waitlistBooking}
           onClose={() => setWaitlistBooking(null)}
           onDone={() => { void reloadWaitlist(); void reload(); }}
+        />
+
+        <ConfirmActionModal
+          open={leaveTarget !== null}
+          title="Cancel this time off?"
+          subject={leaveTarget ? `${formatDate(leaveTarget.startDate)}${leaveTarget.endDate && formatDate(leaveTarget.endDate) !== formatDate(leaveTarget.startDate) ? ` – ${formatDate(leaveTarget.endDate)}` : ''}${leaveTarget.reason ? ` · ${leaveTarget.reason}` : ''}` : undefined}
+          description="The leave is removed from your schedule and those days can be booked with patients again."
+          consequences={[
+            'Your availability reopens for those dates immediately.',
+            'The leave entry is deleted and cannot be restored.',
+            'Appointments already booked are not affected.',
+          ]}
+          confirmLabel="Cancel time off"
+          busyLabel="Cancelling…"
+          cancelLabel="Keep time off"
+          errorFallback="Could not cancel time off."
+          onClose={() => setLeaveTarget(null)}
+          onConfirm={() => (leaveTarget ? handleCancelLeave(leaveTarget) : Promise.resolve())}
         />
 
         <ToastContainer toasts={toasts} onClose={removeToast} />

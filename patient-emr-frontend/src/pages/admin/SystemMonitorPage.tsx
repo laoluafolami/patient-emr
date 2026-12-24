@@ -4,6 +4,7 @@ import { useApi } from '../../hooks/useApi';
 import { SystemMonitorData, SystemServiceStatus, apiMessage, systemService } from '../../services/emrService';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
 import { ToastContainer, useToast } from '../../components/Toast';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 import {
   AnimatePresence,
   AnimatedNumber,
@@ -170,6 +171,7 @@ export const SystemMonitorPage: React.FC = () => {
   const [countdown, setCountdown] = useState(REFRESH_SECONDS);
   const [refreshing, setRefreshing] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<{ id: string; user: string; ip: string } | null>(null);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -201,10 +203,9 @@ export const SystemMonitorPage: React.FC = () => {
     setRevokingId(id);
     try {
       const res = await systemService.revokeSession(id);
+      setRevokeTarget(null);
       toast.success(res?.message || `Session for ${user} revoked.`);
       await reload();
-    } catch (err) {
-      toast.error(apiMessage(err, 'Failed to revoke session.'));
     } finally {
       setRevokingId(null);
     }
@@ -492,7 +493,7 @@ export const SystemMonitorPage: React.FC = () => {
                         </td>
                         <td className="py-3 px-3 text-right">
                           <button
-                            onClick={() => { void handleRevoke(s.id, s.user); }}
+                            onClick={() => setRevokeTarget({ id: s.id, user: s.user, ip: s.ip || '' })}
                             disabled={revokingId !== null}
                             className="px-3 py-1.5 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/20 hover:bg-red-100 dark:hover:bg-red-950/40 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                           >
@@ -531,6 +532,25 @@ export const SystemMonitorPage: React.FC = () => {
           </div>
         </div>
       </Reveal>
+
+      <ConfirmActionModal
+        open={revokeTarget !== null}
+        tone="warning"
+        title="Sign out this session?"
+        subject={revokeTarget ? `${revokeTarget.user}${revokeTarget.ip ? ` · ${revokeTarget.ip}` : ''}` : undefined}
+        description="The user is signed out of that browser right away and has to sign in again to continue."
+        consequences={[
+          'That browser loses access to the clinic workspace immediately.',
+          'The session cannot be resumed — the user signs in again.',
+          'Other sessions for the same user are not affected.',
+        ]}
+        confirmLabel="Sign out session"
+        busyLabel="Signing out…"
+        cancelLabel="Keep session"
+        errorFallback="Failed to revoke session."
+        onClose={() => setRevokeTarget(null)}
+        onConfirm={() => (revokeTarget ? handleRevoke(revokeTarget.id, revokeTarget.user) : Promise.resolve())}
+      />
 
       <ToastContainer toasts={toast.toasts} onClose={toast.removeToast} />
     </PageTransition>

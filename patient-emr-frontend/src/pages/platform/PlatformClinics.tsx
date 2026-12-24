@@ -1,11 +1,132 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { platformService, formatMoney, formatDate, formatDateTime, apiErrorMessage, Currency } from '../../services/saasService';
 import { useAuth } from '../../context/AuthContext';
 import { buttonGhost, buttonPrimary, ErrorNote, Field, Flyout, GlassCard, inputCls, Pagination, Skeleton, StatusPill } from '../../components/platform/ui';
+import { ConfirmActionModal } from '../../components/ConfirmActionModal';
 
 const retentionOptions = [30, 60, 90];
+
+const LockIcon = () => (
+  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
+);
+
+/**
+ * Owner-only confirmation for resetting a locked-out clinic admin's MFA. Rendered in a portal
+ * on document.body so it sits above the fly-out (whose slide animation would otherwise trap a
+ * fixed-position child inside the drawer).
+ */
+const ResetMfaDialog: React.FC<{
+  clinicId: string;
+  clinicName: string;
+  target: any | null;
+  onClose: () => void;
+  onDone: (message: string, previewUrl: string | null) => void;
+}> = ({ clinicId, clinicName, target, onClose, onDone }) => {
+  const [password, setPassword] = useState('');
+  const [reveal, setReveal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => { if (target) { setPassword(''); setReveal(false); setError(null); setBusy(false); } }, [target]);
+
+  // Capture phase so Escape closes only this dialog and not the fly-out underneath.
+  useEffect(() => {
+    if (!target) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      if (!busy) onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [target, busy, onClose]);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!target || busy) return;
+    if (!password) { setError('Enter your password to confirm this reset.'); return; }
+    setBusy(true); setError(null);
+    try {
+      const res = await platformService.resetAdminMfa(clinicId, target.id, password);
+      onDone(res.message, res.emailPreviewUrl);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not reset two-factor authentication.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!target || typeof document === 'undefined') return null;
+  const name = `${target.firstName} ${target.lastName}`;
+  const noCodes = (target.recoveryCodesRemaining ?? 0) === 0;
+
+  return createPortal(
+        <motion.div className="fixed inset-0 z-[80] flex items-center justify-center p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+          <motion.div className="absolute inset-0 bg-slate-950/55 backdrop-blur-sm" onClick={() => { if (!busy) onClose(); }} />
+          <motion.form
+            onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="reset-mfa-title"
+            className="relative w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-white/10 dark:bg-slate-900"
+            initial={{ opacity: 0, y: 20, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+          >
+            <div className="relative h-1.5 w-full bg-gradient-to-r from-rose-500 via-amber-400 to-rose-500" />
+            <div className="p-6">
+              <div className="flex items-start gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
+                  <LockIcon />
+                </span>
+                <div className="min-w-0">
+                  <h2 id="reset-mfa-title" className="text-base font-black tracking-tight text-slate-900 dark:text-white">Reset two-factor authentication</h2>
+                  <p className="mt-0.5 text-xs text-slate-500">for {name} · {clinicName}</p>
+                </div>
+              </div>
+
+              <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                Their current authenticator and every recovery code will stop working, and they will be signed out of all devices. We&apos;ll email {target.email} to let them know they need to set up a new authenticator.
+              </p>
+
+              {noCodes && (
+                <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                  This account has no recovery codes left — resetting is the only way for them to sign in again.
+                </motion.p>
+              )}
+
+              <div className="mt-4">
+                <Field label="Confirm with your own password">
+                  <div className="relative">
+                    <input
+                      autoFocus type={reveal ? 'text' : 'password'} autoComplete="current-password" className={`${inputCls} pr-16`}
+                      placeholder="Your platform owner password" value={password} onChange={(e) => setPassword(e.target.value)}
+                      disabled={busy} aria-invalid={Boolean(error)} aria-describedby={error ? 'reset-mfa-error' : undefined}
+                    />
+                    <button type="button" tabIndex={-1} onClick={() => setReveal((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white">
+                      {reveal ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
+                </Field>
+              </div>
+
+              {error && (
+                <motion.div id="reset-mfa-error" role="alert" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                  {error}
+                </motion.div>
+              )}
+
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" className={buttonGhost} disabled={busy} onClick={onClose}>Cancel</button>
+                <button type="submit" disabled={busy || !password} className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50">
+                  {busy ? 'Resetting…' : 'Reset MFA'}
+                </button>
+              </div>
+            </div>
+          </motion.form>
+        </motion.div>,
+    document.body
+  );
+};
 
 const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => void }> = ({ id, isOwner, onChanged }) => {
   const [detail, setDetail] = useState<any>(null);
@@ -14,9 +135,14 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [days, setDays] = useState('7');
-  const [reason, setReason] = useState('');
   const [planCode, setPlanCode] = useState('');
   const [cycle, setCycle] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
+  const [mfaTarget, setMfaTarget] = useState<any | null>(null);
+  const [confirm, setConfirm] = useState<'suspend' | 'plan' | null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
+
+  // The fly-out scrolls; bring the confirmation back into view after an action taken further down.
+  useEffect(() => { if (notice) noticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [notice]);
 
   const load = useCallback(() => {
     setError(null);
@@ -24,7 +150,7 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
   }, [id]);
   useEffect(() => { setDetail(null); setNotice(null); setActionError(null); load(); }, [load]);
 
-  const run = async (key: string, fn: () => Promise<unknown>, success: string) => {
+  const run = async (key: string, fn: () => Promise<unknown>, success: string, rethrow = false) => {
     setBusy(key); setActionError(null); setNotice(null);
     try {
       await fn();
@@ -33,6 +159,7 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
       load();
     } catch (e) {
       setActionError(apiErrorMessage(e));
+      if (rethrow) throw e;
     } finally {
       setBusy(null);
     }
@@ -46,7 +173,7 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
 
   return (
     <div className="space-y-5">
-      {notice && <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 px-4 py-2.5 text-sm text-emerald-700 dark:text-emerald-300">{notice}</motion.div>}
+      {notice && <motion.div ref={noticeRef} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 px-4 py-2.5 text-sm text-emerald-700 dark:text-emerald-300">{notice}</motion.div>}
       {actionError && <ErrorNote message={actionError} />}
 
       {/* Identity card */}
@@ -96,8 +223,7 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
 
           {clinic.status !== 'SUSPENDED' ? (
             <div className="flex flex-wrap items-end gap-2">
-              <div className="flex-1 min-w-[200px]"><Field label="Suspend reason"><input className={inputCls} placeholder="e.g. Non-payment after grace period" value={reason} onChange={(e) => setReason(e.target.value)} /></Field></div>
-              <button disabled={busy !== null} className="inline-flex items-center rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50" onClick={() => { if (window.confirm(`Suspend ${clinic.displayName || clinic.name}? Everyone at this clinic will be locked out until reactivated.`)) void run('suspend', () => platformService.suspend(id, reason || 'Suspended by platform administrator'), 'Clinic suspended.'); }}>{busy === 'suspend' ? 'Suspending…' : 'Suspend clinic'}</button>
+              <button type="button" disabled={busy !== null} className="inline-flex items-center rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50" onClick={() => setConfirm('suspend')}>{busy === 'suspend' ? 'Suspending…' : 'Suspend clinic'}</button>
             </div>
           ) : (
             <button disabled={busy !== null} className={buttonPrimary} onClick={() => run('reactivate', () => platformService.reactivate(id), 'Clinic reactivated.')}>{busy === 'reactivate' ? 'Reactivating…' : 'Reactivate clinic'}</button>
@@ -111,7 +237,7 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
             </Field>
             <Field label="Change plan"><select className={`${inputCls} w-36`} value={planCode} onChange={(e) => setPlanCode(e.target.value)}>{(detail.plan ? [detail.plan] : []).map((p: any) => <option key={p.code} value={p.code}>{p.name}</option>)}</select></Field>
             <Field label="Cycle"><select className={`${inputCls} w-32`} value={cycle} onChange={(e) => setCycle(e.target.value as 'MONTHLY' | 'YEARLY')}><option value="MONTHLY">Monthly</option><option value="YEARLY">Yearly</option></select></Field>
-            <button disabled={busy !== null} className={buttonGhost} onClick={() => { if (window.confirm(`Move ${clinic.displayName || clinic.name} to ${planCode} (${cycle.toLowerCase()})? This starts a new billing period now.`)) void run('plan', () => platformService.changePlan(id, planCode, cycle, (clinic.currency as Currency) || 'NGN'), 'Plan updated.'); }}>{busy === 'plan' ? 'Updating…' : 'Apply plan'}</button>
+            <button type="button" disabled={busy !== null} className={buttonGhost} onClick={() => setConfirm('plan')}>{busy === 'plan' ? 'Updating…' : 'Apply plan'}</button>
           </div>
         </section>
       ) : (
@@ -128,9 +254,31 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
               <span className="grid h-7 w-7 place-items-center rounded-full bg-slate-200 dark:bg-white/10 text-[11px] font-bold">{u.firstName?.[0]}{u.lastName?.[0]}</span>
               <div className="min-w-0 flex-1"><p className="truncate font-medium">{u.firstName} {u.lastName}</p><p className="truncate text-[11px] text-slate-500">{u.email}</p></div>
               <span className="text-[11px] font-semibold text-slate-500">{u.role.replace('_', ' ')}</span>
+              {u.role === 'ADMIN' && (u.mfaEnabled ? (
+                <span
+                  title={u.recoveryCodesRemaining === 0 ? 'Recovery codes exhausted — this admin cannot sign in on their own' : `${u.recoveryCodesRemaining} recovery code${u.recoveryCodesRemaining === 1 ? '' : 's'} remaining`}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${u.recoveryCodesRemaining === 0 ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'}`}
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" />2FA{u.recoveryCodesRemaining === 0 ? ' · no codes' : ''}
+                </span>
+              ) : (
+                <span className="inline-flex items-center rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-600 dark:bg-white/10 dark:text-slate-300">No 2FA</span>
+              ))}
+              {isOwner && u.role === 'ADMIN' && (
+                <button
+                  type="button"
+                  disabled={!u.mfaEnabled || busy !== null}
+                  title={u.mfaEnabled ? "Reset this admin's two-factor authentication (lost or damaged phone)" : 'Two-factor authentication is not set up for this account'}
+                  onClick={() => setMfaTarget(u)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-semibold text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-rose-500/30 dark:text-rose-300 dark:hover:bg-rose-500/10"
+                >
+                  <LockIcon />Reset MFA
+                </button>
+              )}
             </div>
           ))}
         </div>
+        {isOwner && <p className="mt-2 text-[11px] text-slate-500">Phone lost or damaged? <span className="font-semibold">Reset MFA</span> turns two-factor off for that clinic admin, signs them out everywhere and emails them — you&apos;ll be asked for your own password.</p>}
       </section>
 
       {/* Subscriptions & payments */}
@@ -173,6 +321,65 @@ const ClinicDetail: React.FC<{ id: string; isOwner: boolean; onChanged: () => vo
           ))}
         </ul>
       </section>
+
+      <ConfirmActionModal
+        open={confirm === 'suspend'}
+        tone="warning"
+        title="Suspend this clinic?"
+        subject={`${clinic.displayName || clinic.name} · ${clinic.slug}.medicore.health`}
+        description="Everyone at this clinic is locked out until you reactivate it. No records are deleted."
+        consequences={[
+          'All clinic users are signed out and cannot sign back in.',
+          'Patient records, billing history and settings stay intact.',
+          'You can reactivate the clinic at any time from this panel.',
+        ]}
+        reason={{ label: 'Reason for suspending', placeholder: 'e.g. Non-payment after grace period', maxLength: 200 }}
+        confirmLabel="Suspend clinic"
+        busyLabel="Suspending…"
+        cancelLabel="Keep clinic active"
+        errorFallback="Could not suspend this clinic."
+        onClose={() => setConfirm(null)}
+        onConfirm={async (why) => {
+          await run('suspend', () => platformService.suspend(id, why || 'Suspended by platform administrator'), 'Clinic suspended.', true);
+          setConfirm(null);
+        }}
+      />
+
+      <ConfirmActionModal
+        open={confirm === 'plan'}
+        tone="warning"
+        title="Change this clinic's plan?"
+        subject={`${clinic.displayName || clinic.name} · ${detail.plan?.name ?? planCode} · ${cycle === 'YEARLY' ? 'Yearly' : 'Monthly'} billing`}
+        description="The subscription is replaced straight away with the selected plan and cycle."
+        consequences={[
+          'A new billing period starts today; the current period end is discarded.',
+          'The amount due is recalculated from the plan price for the chosen cycle.',
+          'Clinic staff keep working and are not signed out.',
+        ]}
+        confirmLabel="Apply plan"
+        busyLabel="Updating…"
+        cancelLabel="Keep current plan"
+        errorFallback="Could not change this clinic's plan."
+        onClose={() => setConfirm(null)}
+        onConfirm={async () => {
+          await run('plan', () => platformService.changePlan(id, planCode, cycle, (clinic.currency as Currency) || 'NGN'), 'Plan updated.', true);
+          setConfirm(null);
+        }}
+      />
+
+      <ResetMfaDialog
+        clinicId={id}
+        clinicName={clinic.displayName || clinic.name}
+        target={mfaTarget}
+        onClose={() => setMfaTarget(null)}
+        onDone={(message, previewUrl) => {
+          setMfaTarget(null);
+          setActionError(null);
+          setNotice(previewUrl ? `${message} Test inbox: ${previewUrl}` : message);
+          onChanged();
+          load();
+        }}
+      />
     </div>
   );
 };

@@ -254,6 +254,48 @@ export const emailTemplates = {
     text: `Hi ${firstName}, your password has been changed successfully. If you didn't do this, contact your administrator.`,
   }),
 
+  /**
+   * Sent to a clinic administrator when platform support resets their two-factor authentication
+   * (lost or damaged authenticator device).
+   */
+  mfaResetBySupport: (firstName: string, clinicName: string) => ({
+    subject: 'Two-factor authentication was reset — MediCore EMR',
+    html: `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <style>
+          body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 0; background: #F8F9FA; }
+          .container { max-width: 600px; margin: 40px auto; background: white; border-radius: 16px; overflow: hidden; box-shadow: 0 8px 32px rgba(0,0,0,0.12); }
+          .header { background: linear-gradient(135deg, #2ECC71 0%, #4A90E2 100%); padding: 40px 32px; text-align: center; }
+          .header h1 { color: white; margin: 0; font-size: 28px; font-weight: 700; }
+          .body { padding: 40px 32px; }
+          .text { color: #5F6368; font-size: 15px; line-height: 1.6; }
+          .notice-box { background: #FFF8E1; border: 1px solid #FFE082; border-radius: 12px; padding: 20px; margin: 24px 0; }
+          .notice-box p { color: #B45309; font-size: 15px; margin: 0; }
+          .footer { background: #F8F9FA; padding: 24px 32px; text-align: center; color: #9CA3AF; font-size: 13px; }
+        </style>
+      </head>
+      <body>
+        <div class="container">
+          <div class="header"><h1>🔐 Two-Factor Reset</h1></div>
+          <div class="body">
+            <p class="text">Hi ${firstName},</p>
+            <div class="notice-box">
+              <p>MediCore support has turned off two-factor authentication for your administrator account at <strong>${clinicName}</strong>.</p>
+            </div>
+            <p class="text">You have been signed out of all devices. Sign in with your password, then open <strong>Security</strong> to connect a new authenticator app and save your new recovery codes.</p>
+            <p class="text">If you did not ask for this reset, contact support straight away and change your password.</p>
+          </div>
+          <div class="footer"><p>© ${new Date().getFullYear()} MediCore EMR</p></div>
+        </div>
+      </body>
+      </html>
+    `,
+    text: `Hi ${firstName}, MediCore support has turned off two-factor authentication for your administrator account at ${clinicName}. You have been signed out of all devices. Sign in with your password, then open Security to connect a new authenticator app and save your new recovery codes. If you did not ask for this reset, contact support straight away and change your password.`,
+  }),
+
   staffInvite: (firstName: string, roleLabel: string, inviteUrl: string, expiresInHours: number) => ({
     subject: `You're invited to join Patient EMR as ${/^[aeiou]/i.test(roleLabel) ? 'an' : 'a'} ${roleLabel}`,
     html: `

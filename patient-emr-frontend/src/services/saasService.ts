@@ -138,6 +138,8 @@ export const platformService = {
   reactivate: (id: string) => unwrap<any>(apiClient.post(`/platform/clinics/${id}/reactivate`)),
   setRetention: (id: string, days: number) => unwrap<any>(apiClient.patch(`/platform/clinics/${id}/retention`, { days })),
   changePlan: (id: string, planCode: string, cycle: Cycle, currency: Currency = 'NGN') => unwrap<any>(apiClient.post(`/platform/clinics/${id}/change-plan`, { planCode, cycle, currency })),
+  resetAdminMfa: (clinicId: string, userId: string, password: string) =>
+    unwrap<{ message: string; emailSent: boolean; emailPreviewUrl: string | null }>(apiClient.post(`/platform/clinics/${clinicId}/admins/${userId}/reset-mfa`, { password })),
   plans: () => unwrap<any[]>(apiClient.get('/platform/plans')),
   updatePlan: (id: string, payload: Record<string, unknown>) => unwrap<any>(apiClient.patch(`/platform/plans/${id}`, payload)),
   billingSummary: () => unwrap<any>(apiClient.get('/platform/billing/summary')),
@@ -156,4 +158,75 @@ export const platformService = {
   updateSettings: (payload: Record<string, unknown>) => unwrap<{ settings: any }>(apiClient.put('/platform/settings', payload)),
   audit: (params?: Record<string, string | number>) =>
     unwrap<{ rows: any[]; pagination: { page: number; limit: number; total: number; pages: number } }>(apiClient.get('/platform/audit', { params })),
+  dataRequests: () => unwrap<{ exports: PlatformExportRow[]; closures: PlatformClosureRow[] }>(apiClient.get('/platform/data/requests')),
+  restoreClosure: (id: string, reason: string) => unwrap<{ id: string }>(apiClient.post(`/platform/data/clinics/${id}/restore`, { reason })),
+  setLegalHold: (id: string, legalHold: boolean, note: string) => unwrap<{ id: string; legalHold: boolean }>(apiClient.patch(`/platform/data/clinics/${id}/legal-hold`, { legalHold, note })),
+  purgeClinic: (id: string, confirmName: string) => unwrap<any>(apiClient.post(`/platform/data/clinics/${id}/purge`, { confirmName })),
+  exportForClinic: (id: string, note: string) => unwrap<{ id: string; status: string }>(apiClient.post(`/platform/data/clinics/${id}/exports`, { note })),
+};
+
+export interface PlatformExportRow {
+  id: string; organisationId: string; organisationName: string; requestedByName: string | null; requestedByEmail: string | null;
+  status: 'PROCESSING' | 'READY' | 'FAILED' | 'EXPIRED'; fileSizeBytes: number; errorMessage: string | null;
+  createdAt: string; completedAt: string | null; expiresAt: string | null; downloadCount: number;
+}
+
+export interface PlatformClosureRow {
+  id: string; clinicName: string; slug: string; status: string; dataRetentionDays: number; billingEmail: string | null;
+  closureRequestedAt: string | null; closureReason: string | null; closurePurgeAfter: string | null; legalHold: boolean; purgedAt: string | null;
+  purgeDue: boolean; purgeBlocked: string | null;
+}
+
+export interface DataExportRow {
+  id: string;
+  status: 'PROCESSING' | 'READY' | 'FAILED' | 'EXPIRED';
+  fileSizeBytes: number;
+  recordCounts: Record<string, number> | null;
+  errorMessage: string | null;
+  expiresAt: string | null;
+  downloadedAt: string | null;
+  downloadCount: number;
+  createdAt: string;
+  completedAt: string | null;
+  requestedByName?: string | null;
+  requestedByEmail?: string | null;
+  downloadUrl: string | null;
+}
+
+/** Clinic admin: own-data export and clinic closure (Data & Privacy). */
+export const dataPrivacyService = {
+  exports: () =>
+    unwrap<{
+      exports: DataExportRow[];
+      ttlHours: number;
+      organisation: {
+        displayName: string | null; name: string; dataRetentionDays: number;
+        closureRequestedAt: string | null; closureReason: string | null; closurePurgeAfter: string | null; legalHold: boolean;
+      } | null;
+    }>(apiClient.get('/data-exports')),
+  requestExport: (password: string) => unwrap<{ export: DataExportRow }>(apiClient.post('/data-exports', { password })),
+  requestClosure: (password: string, reason: string) =>
+    unwrap<{ closureRequestedAt: string; closurePurgeAfter: string; dataRetentionDays: number }>(
+      apiClient.post('/data-exports/closure', { password, reason })
+    ),
+  withdrawClosure: (password: string) =>
+    unwrap<{ message: string }>(apiClient.delete('/data-exports/closure', { data: { password } })),
+  /** Fetch the zip as a Blob; a JSON error body arrives inside the blob, so read it back out. */
+  downloadExport: async (id: string): Promise<Blob> => {
+    try {
+      const response = await apiClient.get(`/data-exports/${id}/download`, { responseType: 'blob' });
+      return response.data as Blob;
+    } catch (error: any) {
+      const body = error?.response?.data;
+      if (body instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await body.text());
+          throw new Error(parsed?.message || 'The export could not be downloaded.');
+        } catch (inner: any) {
+          if (inner instanceof Error && inner.message && !inner.message.includes('JSON')) throw inner;
+        }
+      }
+      throw error;
+    }
+  },
 };
