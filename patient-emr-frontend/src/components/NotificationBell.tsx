@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { useNotifications } from '../context/NotificationContext';
 import { AppNotification } from '../services/emrService';
+import { roleHasMessages, rolePath } from '../utils/rolePaths';
 
 type BellRole = 'PATIENT' | 'DOCTOR' | 'NURSE' | 'ADMIN' | 'FRONT_DESK' | 'LAB_TECHNICIAN' | 'ACCOUNTS' | 'PHARMACIST';
 
@@ -282,13 +283,15 @@ export const NotificationBell: React.FC<{ role: BellRole }> = ({ role }) => {
 
             {/* Footer */}
             <div className="px-4 py-2.5 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between bg-neutral-50/60 dark:bg-neutral-900/40">
-              <button
-                type="button"
-                onClick={() => { setOpen(false); navigate(`/${role.toLowerCase()}/messages`); }}
-                className={`text-xs font-semibold ${accent.text} hover:underline`}
-              >
-                Open messages
-              </button>
+              {roleHasMessages(role) && (
+                <button
+                  type="button"
+                  onClick={() => { setOpen(false); navigate(rolePath(role, 'messages')); }}
+                  className={`text-xs font-semibold ${accent.text} hover:underline`}
+                >
+                  Open messages
+                </button>
+              )}
               <span className="text-[10px] text-neutral-400">Updates arrive instantly</span>
             </div>
           </motion.div>

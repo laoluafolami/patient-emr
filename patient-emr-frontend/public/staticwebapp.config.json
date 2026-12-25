@@ -2,5 +2,16 @@
   "navigationFallback": {
     "rewrite": "/index.html",
     "exclude": ["/media/*", "/static/*", "*.{js,css,png,jpg,jpeg,gif,svg,ico,json,map,txt,webmanifest,mp4}"]
-  }
+  },
+  "globalHeaders": {
+    "cache-control": "no-cache"
+  },
+  "routes": [
+    {
+      "route": "/static/*",
+      "headers": {
+        "cache-control": "public, max-age=31536000, immutable"
+      }
+    }
+  ]
 }

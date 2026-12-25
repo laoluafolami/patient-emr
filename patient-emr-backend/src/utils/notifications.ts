@@ -70,6 +70,28 @@ export const roleBasePath = (role: string): string => {
   }
 };
 
+/** Portal page a notification click should land on for each role (only patients and doctors have a messages page). */
+export const roleMessagesPath = (role: string): string => {
+  switch (role) {
+    case 'DOCTOR':
+      return '/doctor/messages';
+    case 'NURSE':
+      return '/nurse/dashboard';
+    case 'FRONT_DESK':
+      return '/frontdesk/queue';
+    case 'LAB_TECHNICIAN':
+      return '/lab/bench';
+    case 'PHARMACIST':
+      return '/pharmacy/queue';
+    case 'ACCOUNTS':
+      return '/accounts/billing';
+    case 'ADMIN':
+      return '/admin/dashboard';
+    default:
+      return '/patient/messages';
+  }
+};
+
 /** Human-readable local time used in notification titles, bodies and emails. */
 export const formatWhen = (date: Date | string): string => {
   const d = new Date(date);
@@ -429,7 +451,7 @@ export const notifyNewMessage = async (input: {
       type: 'NEW_MESSAGE',
       title: `New message from ${senderName}`,
       body: input.message.subject ? `${input.message.subject} — ${preview}` : preview,
-      link: `${roleBasePath(input.receiverRole || 'PATIENT')}/messages`,
+      link: roleMessagesPath(input.receiverRole || 'PATIENT'),
       refId: input.message.id,
     },
   ]);
@@ -474,7 +496,7 @@ export const notifyPharmacyPaymentRequired = async (input: {
       type: 'PHARMACY_PAYMENT_REQUIRED',
       title: 'Medication awaiting payment',
       body: `${input.medicationName} is waiting at the pharmacy. Pay ${input.amountLabel} at Accounts or the front desk to collect it.`,
-      link: '/patient/invoices',
+      link: '/patient/billing',
       refId: input.invoiceId,
       email: true,
     });
