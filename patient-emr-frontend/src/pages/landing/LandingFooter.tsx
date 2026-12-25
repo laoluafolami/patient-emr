@@ -30,19 +30,19 @@ export const LandingFooter: React.FC = () => {
     {
       title: 'Support',
       links: [
-        { label: 'Documentation', href: '#' },
-        { label: 'Contact Support', href: '#' },
-        { label: 'FAQ', href: '#' },
-        { label: 'System Status', href: '#' },
+        { label: 'Documentation', href: '/docs' },
+        { label: 'Contact Support', href: '/support' },
+        { label: 'FAQ', href: '/faq' },
+        { label: 'System Status', href: '/status' },
       ],
     },
     {
       title: 'Legal',
       links: [
-        { label: 'Privacy Policy', href: '#' },
-        { label: 'Terms of Service', href: '#' },
-        { label: 'HIPAA Notice', href: '#' },
-        { label: 'Cookie Policy', href: '#' },
+        { label: 'Privacy Policy', href: '/privacy' },
+        { label: 'Terms of Service', href: '/terms' },
+        { label: 'HIPAA Notice', href: '/hipaa' },
+        { label: 'Cookie Policy', href: '/cookies' },
       ],
     },
   ];

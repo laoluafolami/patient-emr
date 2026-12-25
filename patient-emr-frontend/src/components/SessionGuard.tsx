@@ -5,6 +5,7 @@ import { authService, LastLoginInfo } from '../services/authService';
 import { SESSION_EXPIRES_KEY, SESSION_NOTICE_KEY } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
 import { formatIp, parseUserAgent } from '../utils/device';
+import { rolePath } from '../utils/rolePaths';
 
 const LAST_LOGIN_KEY = 'emr_last_login';
 const LAST_LOGIN_DISMISSED_KEY = 'emr_last_login_dismissed';
@@ -108,7 +109,7 @@ export const SessionNotice: React.FC<{ role: string }> = ({ role }) => {
                 type="button"
                 onClick={() => {
                   dismiss();
-                  navigate(`/${role.toLowerCase()}/security`);
+                  navigate(rolePath(role, 'security'));
                 }}
                 className={`px-3 py-2 rounded-xl text-xs font-semibold text-white shadow-elevation-1 hover:shadow-elevation-2 hover:scale-[1.03] active:scale-[0.97] transition-all ${
                   looksNew ? 'bg-gradient-to-r from-amber-500 to-orange-500' : 'bg-gradient-to-r from-sky-500 to-cyan-500'

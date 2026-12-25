@@ -8,6 +8,7 @@ import { SessionNotice, SessionExpiryModal } from '../components/SessionGuard';
 import { NotificationBell } from '../components/NotificationBell';
 import { REALTIME_EVENT } from '../context/NotificationContext';
 import { messageService, appointmentService, visitService, labOrderService, organisationService } from '../services/emrService';
+import { rolePath } from '../utils/rolePaths';
 
 /* ─────────────────────────────────────────────────────────────
    NAV ITEM TYPES
@@ -457,7 +458,7 @@ const TopBar: React.FC<{
                   <button 
                     onClick={() => { 
                       setUserMenuOpen(false); 
-                      navigate(`/${role.toLowerCase()}/profile`); 
+                      navigate(rolePath(role, 'profile')); 
                     }}
                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800/60 transition-all text-left"
                   >
@@ -467,7 +468,7 @@ const TopBar: React.FC<{
                   <button 
                     onClick={() => { 
                       setUserMenuOpen(false); 
-                      navigate(`/${role.toLowerCase()}/change-password`); 
+                      navigate(rolePath(role, 'change-password')); 
                     }}
                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800/60 transition-all text-left"
                   >
@@ -477,7 +478,7 @@ const TopBar: React.FC<{
                   <button
                     onClick={() => {
                       setUserMenuOpen(false);
-                      navigate(`/${role.toLowerCase()}/security`);
+                      navigate(rolePath(role, 'security'));
                     }}
                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800/60 transition-all text-left"
                   >
@@ -635,7 +636,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
           onLogout={handleLogout}
           navItems={liveNavItems}
         />
-        <main className="flex-1 overflow-y-auto">
+        <main data-scroll-root className="flex-1 overflow-y-auto">
           <div className="p-4 lg:p-6 max-w-[1600px] mx-auto">
             <SessionNotice role={role} />
             {reduceMotion ? (

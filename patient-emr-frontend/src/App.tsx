@@ -5,6 +5,7 @@ import { AuthProvider } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
+import { ScrollToTop } from './components/ScrollToTop';
 
 // Landing page
 import LandingPage from './pages/landing/LandingPage';
@@ -15,6 +16,7 @@ import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
 import ResetPasswordPage from './pages/auth/ResetPasswordPage';
 import AcceptInvitePage from './pages/auth/AcceptInvitePage';
 import SignupPage from './pages/auth/SignupPage';
+import InfoPage from './pages/InfoPage';
 
 // Dashboard redirect
 import DashboardRedirect from './pages/DashboardRedirect';
@@ -34,6 +36,7 @@ function App() {
   return (
     <ErrorBoundary>
       <BrowserRouter>
+        <ScrollToTop />
         <ThemeProvider>
           <AuthProvider>
           <NotificationProvider>
@@ -47,6 +50,16 @@ function App() {
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/accept-invite" element={<AcceptInvitePage />} />
             <Route path="/signup" element={<SignupPage />} />
+
+            {/* Public information, support and legal pages */}
+            <Route path="/docs" element={<InfoPage topic="documentation" />} />
+            <Route path="/support" element={<InfoPage topic="support" />} />
+            <Route path="/faq" element={<InfoPage topic="faq" />} />
+            <Route path="/status" element={<InfoPage topic="status" />} />
+            <Route path="/privacy" element={<InfoPage topic="privacy" />} />
+            <Route path="/terms" element={<InfoPage topic="terms" />} />
+            <Route path="/hipaa" element={<InfoPage topic="hipaa" />} />
+            <Route path="/cookies" element={<InfoPage topic="cookies" />} />
 
             {/* Smart dashboard redirect — routes by role */}
             <Route
