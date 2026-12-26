@@ -152,6 +152,7 @@ export const platformService = {
   createStaff: (payload: { email: string; firstName: string; lastName: string; role: string; password: string }) =>
     unwrap<any>(apiClient.post('/platform/staff', payload)),
   updateStaff: (id: string, payload: Record<string, unknown>) => unwrap<any>(apiClient.patch(`/platform/staff/${id}`, payload)),
+  resetStaffMfa: (id: string) => unwrap<{ message: string }>(apiClient.post(`/platform/staff/${id}/reset-mfa`)),
   settings: () => unwrap<{ settings: any; retentionOptions: number[] }>(apiClient.get("/platform/settings")),
   updateSettings: (payload: Record<string, unknown>) => unwrap<{ settings: any }>(apiClient.put('/platform/settings', payload)),
   audit: (params?: Record<string, string | number>) =>

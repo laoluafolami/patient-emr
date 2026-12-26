@@ -237,12 +237,12 @@ and afterwards remove your IP from the firewall.
 
 ### Step 9 — Custom domain for the API: `api.task-app.online`
 
-1. In the Azure DNS zone (`task-app.online`) → **+ Record set**: Name **`api`**, Type **CNAME**, value/alias target **`medicore-emr-api.azurewebsites.net`** (use your exact web app hostname). TTL 3600 → **OK**.
+1. In the Azure DNS zone (`task-app.online`) → **+ Record set**: Name **`api`**, Type **CNAME**, value/alias target **`medicore-emr-api-ceagd4gjhyb5dafn.centralus-01.azurewebsites.net`** (use your exact web app hostname from **medicore-emr-api → Overview → Default domain**). TTL 3600 → **OK**.
 2. Wait 5–10 minutes (check `https://api.task-app.online/health` in a browser — a certificate warning is expected until the next step).
-3. Open **medicore-emr-api → Settings → Custom domains → + Add custom domain**. Enter `api.task-app.online`. Azure verifies the CNAME (takes seconds; if it says not verified, wait a few minutes). **Validate → Add**.
+3. Open **medicore-emr-api → Settings → Custom domains → + Add custom domain**. Enter `api.task-app.online`. Azure verifies the CNAME (takes seconds; if it says not verified, wait a few minutes). When Azure asks for domain ownership verification, add the **`asuid.api` TXT** record it shows with the verification ID. **Validate → Add**.
 4. The row shows a warning "no certificate bound". Click **Add binding**, choose **Managed certificate** (free, auto-renewed), **Add**. When the status reads **Healthy**, `https://api.task-app.online/health` shows the JSON without warnings.
 
-Also add `www.task-app.online` as a custom domain to the same web app? No — the website lives on the Static Web App; the API only needs `api.`.
+Also add `www.task-app.online` as a custom domain to the same web app? No — the website lives on the Static Web App; the API only needs `api.`. The frontend needs `www` and the apex (`@`) pointing at the Static Web App as described in Step 10.
 
 ### Step 10 — The frontend (Static Web App)
 
@@ -342,7 +342,46 @@ Paid invoices and payment receipts are deleted with the clinic after the retenti
 
 ---
 
-## 10. Environment variables reference (production App Service settings)
+## 10. Platform account security (MFA, resets, break-glass)
+
+**Mandatory MFA for platform owners.** A `PLATFORM_OWNER` cannot use the platform console until two-factor authentication is enrolled. The API enforces this on every `/api/platform` route (`403` with code `MFA_SETUP_REQUIRED`), and the web console redirects the owner to **/platform/security** to enrol. Support staff (`PLATFORM_SUPPORT`) are not blocked, but should enrol too. Owners cannot turn MFA off from the Security page; only another owner (or the break-glass script below) can reset it.
+
+1. Sign in as the platform owner at `https://task-app.online/login`.
+2. The console sends you straight to **Security** if MFA is off. Scan the QR code with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy), enter the 6-digit code, and save the ten one-time recovery codes somewhere safe (password manager or printed offline).
+3. The console unlocks immediately. If you skip enrolment you can still sign in to the clinic side, but every platform-console page stays locked until MFA is on.
+
+**Resetting MFA for support staff or another owner.** An owner can reset another staff member's MFA from **Platform console → Staff → Reset MFA** on that person's row. This clears their authenticator secret, pending setup, recovery codes and signs them out of every device. They sign in with their password and enrol a new authenticator. The reset is recorded in the platform audit trail as `PLATFORM_STAFF_MFA_RESET`. You cannot reset your own MFA from the console — ask another owner.
+
+**Break-glass: the only owner lost their phone.** When every `PLATFORM_OWNER` is locked out (lost or damaged device and no recovery codes), run the script from the backend with production `DATABASE_URL`. In the Azure portal, open **medicore-emr-api → Development Tools → SSH**, then:
+
+```bash
+cd /home/site/wwwroot
+PLATFORM_MFA_RESET_EMAIL='you@your-real-email.com' \
+PLATFORM_MFA_RESET_CONFIRM='you@your-real-email.com' \
+PLATFORM_MFA_RESET_REASON='Lost phone; identity verified by video call on 2026-12-26' \
+node dist/scripts/resetPlatformMfa.js
+```
+
+Or from your own computer with the production `DATABASE_URL` (add your IP to the Postgres firewall first, remove it afterwards):
+
+```bash
+cd patient-emr/patient-emr-backend
+DATABASE_URL='postgresql://medicoreadmin:…@medicore-pg.postgres.database.azure.com:5432/medicore?sslmode=require' \
+PLATFORM_MFA_RESET_EMAIL='you@your-real-email.com' \
+PLATFORM_MFA_RESET_CONFIRM='you@your-real-email.com' \
+PLATFORM_MFA_RESET_REASON='Lost phone; identity verified by video call' \
+node dist/scripts/resetPlatformMfa.js
+```
+
+The script refuses unless the email is a valid `PLATFORM_OWNER`, the confirm value matches exactly, and the reason is at least 10 characters. It clears the owner's MFA secret, recovery codes and sessions, unlocks any failed-login lockout, and writes a `PLATFORM_OWNER_MFA_BREAK_GLASS_RESET` row (`actorEmail: break-glass-script`) to the platform audit trail with your reason. The owner signs in with their password and enrols a new authenticator straight away. Only someone with shell or database access can run it — never share `DATABASE_URL` or the Azure SSH access, and clear the shell history afterwards if you typed the command interactively.
+
+**Changing a platform password.** Use the account menu at the bottom of the console sidebar → **Change password**. The current password is required; after the change every *other* session for that account is signed out while the browser making the change stays in. A forgotten password can be reset from the login page's **Forgot password** link (email delivery depends on the Resend domain being verified).
+
+**Owner-enforced review.** The platform audit log (console → Audit) records MFA resets, break-glass resets, staff deactivations and settings changes, with the actor email and timestamp. Review it after any support request.
+
+---
+
+## 11. Environment variables reference (production App Service settings)
 
 | Name | Required | Example / notes |
 |---|---|---|
@@ -374,7 +413,7 @@ Local development is unchanged: `patient-emr-backend/.env` with `PORT=3001`, `CO
 
 ---
 
-## 11. Post-deployment checklist
+## 12. Post-deployment checklist
 
 - [ ] Both Actions workflows green on `main` (`Deploy backend to Azure App Service`, `Deploy frontend to Azure Static Web Apps`); no stale `azure-webapps-node.yml` workflow
 - [ ] Budget alert created ($80)
@@ -382,7 +421,7 @@ Local development is unchanged: `patient-emr-backend/.env` with `PORT=3001`, `CO
 - [ ] App Service log shows "Database state: fresh … No pending migrations to apply" on first boot
 - [ ] Bootstrap ran: platform owner created, plans STARTER/GROWTH/PRO exist (pricing page on the website loads them)
 - [ ] `https://task-app.online` and `https://www.task-app.online` load the landing page with a valid padlock; refreshing `/login` does not 404
-- [ ] Sign in as the platform owner at `/login` with the bootstrap credentials; MFA enrolment works; sign out and back in
+- [ ] Sign in as the platform owner at `/login`; the console redirects to `/platform/security`; enrol an authenticator, save the recovery codes, and confirm the console unlocks after sign-out and back in with the 6-digit code
 - [ ] Resend domain verified; invite a test staff member and confirm the email arrives and its link opens `https://task-app.online/accept-invite?...`
 - [ ] Upload a lab result, open it from the patient's record (proves `/home` upload path works)
 - [ ] Request a tenant export from Admin → Data & Privacy and download the zip
@@ -393,7 +432,7 @@ Local development is unchanged: `patient-emr-backend/.env` with `PORT=3001`, `CO
 
 ---
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
 | Symptom | Check |
 |---|---|
@@ -411,7 +450,7 @@ Local development is unchanged: `patient-emr-backend/.env` with `PORT=3001`, `CO
 
 ---
 
-## 13. Rolling back a bad deploy
+## 14. Rolling back a bad deploy
 
 - **Code**: GitHub → Actions → the last good run → **Re-run all jobs** (re-deploys that commit), or revert the commit on `main` and let the workflow run.
 - **Data**: `medicore-pg → Restore → Point-in-time` (see §9). Restoring creates a new server — nothing is overwritten in place.

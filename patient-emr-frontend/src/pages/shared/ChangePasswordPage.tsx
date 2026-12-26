@@ -18,6 +18,8 @@ export const ChangePasswordPage: React.FC = () => {
     DOCTOR: 'from-purple-500 to-indigo-400',
     NURSE: 'from-emerald-500 to-teal-400',
     ADMIN: 'from-orange-500 to-amber-400',
+    PLATFORM_OWNER: 'from-lime-500 to-emerald-500',
+    PLATFORM_SUPPORT: 'from-lime-500 to-emerald-500',
   };
 
   const validate = () => {
@@ -99,7 +101,7 @@ export const ChangePasswordPage: React.FC = () => {
           </svg>
           <div>
             <p className="text-sm font-semibold text-secondary-700 dark:text-secondary-300">Password changed successfully!</p>
-            <p className="text-xs text-secondary-600 dark:text-secondary-400 mt-0.5">Your password has been updated.</p>
+            <p className="text-xs text-secondary-600 dark:text-secondary-400 mt-0.5">Your password has been updated and your other devices have been signed out.</p>
           </div>
         </div>
       )}

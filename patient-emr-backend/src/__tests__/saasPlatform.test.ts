@@ -2,6 +2,7 @@ import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import app from '../app';
 import prisma from '../lib/prisma';
+import { generateTotp } from '../utils/mfa';
 
 const api = () => request(app);
 const DAY = 24 * 60 * 60 * 1000;
@@ -73,7 +74,27 @@ describe('SaaS platform: public pricing, self-serve signup, clinic billing and o
     createdUserIds.push(user.id);
     const res = await api().post('/api/auth/login').send({ email: user.email, password });
     expect(res.status).toBe(200);
-    return res.body.data.token as string;
+    let token = res.body.data.token as string;
+    if (role === 'PLATFORM_OWNER') {
+      // Platform owners must enrol MFA before the console admits them.
+      expect(res.body.data.user.mfaEnabled).toBe(false);
+      const setup = await api().post('/api/auth/mfa/setup').set(auth(token));
+      expect(setup.status).toBe(200);
+      const secret = setup.body.data.secret as string;
+      const enable = await api().post('/api/auth/mfa/enable').set(auth(token)).send({ code: generateTotp(secret) });
+      expect(enable.status).toBe(200);
+      const challenged = await api().post('/api/auth/login').send({ email: user.email, password });
+      expect(challenged.body.data.mfaRequired).toBe(true);
+      const verified = await api().post('/api/auth/login').send({
+        email: user.email,
+        password,
+        mfaCode: generateTotp(secret),
+        challengeToken: challenged.body.data.challengeToken,
+      });
+      expect(verified.status).toBe(200);
+      token = verified.body.data.token;
+    }
+    return token;
   };
 
   beforeAll(async () => {
@@ -468,6 +489,103 @@ describe('SaaS platform: public pricing, self-serve signup, clinic billing and o
       expect(actions).toEqual(expect.arrayContaining(['CLINIC_SUSPENDED', 'CLINIC_REACTIVATED', 'CLINIC_PLAN_CHANGED', 'PLATFORM_SETTINGS_UPDATED']));
       expect(res.body.data.rows.every((r: any) => r.actorEmail.includes(`.${runId}@emr.test`))).toBe(true);
       expect(JSON.stringify(res.body.data.rows)).not.toContain(password);
+    });
+  });
+
+  describe('platform account security', () => {
+    it('locks a platform owner without MFA out of the console until enrolment, then keeps MFA on', async () => {
+      const user = await prisma.user.create({
+        data: {
+          email: `platform.unenrolled.${runId}@emr.test`,
+          password: await bcrypt.hash(password, 10),
+          firstName: 'Unenrolled',
+          lastName: 'Owner',
+          role: 'PLATFORM_OWNER',
+          organisationId: 'org_platform',
+          status: 'ACTIVE',
+        },
+      });
+      createdUserIds.push(user.id);
+      const loginRes = await api().post('/api/auth/login').send({ email: user.email, password });
+      expect(loginRes.status).toBe(200);
+      expect(loginRes.body.data.user.mfaEnabled).toBe(false);
+      const token = loginRes.body.data.token as string;
+
+      const blocked = await api().get('/api/platform/overview').set(auth(token));
+      expect(blocked.status).toBe(403);
+      expect(blocked.body.details?.code).toBe('MFA_SETUP_REQUIRED');
+      // Auth endpoints stay reachable so the owner can sign out or complete enrolment.
+      expect((await api().get('/api/auth/mfa/status').set(auth(token))).status).toBe(200);
+
+      const setup = await api().post('/api/auth/mfa/setup').set(auth(token));
+      expect(setup.status).toBe(200);
+      const secret = setup.body.data.secret as string;
+      const enable = await api().post('/api/auth/mfa/enable').set(auth(token)).send({ code: generateTotp(secret) });
+      expect(enable.status).toBe(200);
+      expect(enable.body.data.recoveryCodes).toHaveLength(10);
+      expect((await api().get('/api/platform/overview').set(auth(token))).status).toBe(200);
+
+      const disable = await api().post('/api/auth/mfa/disable').set(auth(token)).send({ password, code: generateTotp(secret) });
+      expect(disable.status).toBe(400);
+      expect(disable.body.message).toMatch(/required for platform owners/i);
+
+      const selfReset = await api().post(`/api/platform/staff/${user.id}/reset-mfa`).set(auth(token));
+      expect(selfReset.status).toBe(400);
+      expect(selfReset.body.message).toMatch(/cannot reset your own/i);
+    });
+
+    it('lets only an owner reset another staff member MFA, clearing codes and revoking sessions', async () => {
+      const email = `platform.reset.${runId}@emr.test`;
+      const create = await api().post('/api/platform/staff').set(auth(ownerToken)).send({ email, firstName: 'Reset', lastName: 'Target', password, role: 'PLATFORM_SUPPORT' });
+      expect(create.status).toBe(201);
+      const staffId = create.body.data.id ?? create.body.data.user?.id;
+      expect(staffId).toBeTruthy();
+      createdUserIds.push(staffId);
+
+      const firstLogin = await api().post('/api/auth/login').send({ email, password });
+      expect(firstLogin.status).toBe(200);
+      const staffToken = firstLogin.body.data.token as string;
+      const setup = await api().post('/api/auth/mfa/setup').set(auth(staffToken));
+      expect(setup.status).toBe(200);
+      const secret = setup.body.data.secret as string;
+      const enable = await api().post('/api/auth/mfa/enable').set(auth(staffToken)).send({ code: generateTotp(secret) });
+      expect(enable.status).toBe(200);
+
+      const challenged = await api().post('/api/auth/login').send({ email, password });
+      expect(challenged.body.data.mfaRequired).toBe(true);
+      const secondLogin = await api().post('/api/auth/login').send({
+        email,
+        password,
+        mfaCode: generateTotp(secret),
+        challengeToken: challenged.body.data.challengeToken,
+      });
+      expect(secondLogin.status).toBe(200);
+      const secondToken = secondLogin.body.data.token as string;
+      expect((await api().get('/api/auth/me').set(auth(staffToken))).status).toBe(200);
+      expect((await api().get('/api/auth/me').set(auth(secondToken))).status).toBe(200);
+
+      expect((await api().post(`/api/platform/staff/${staffId}/reset-mfa`).set(auth(staffToken))).status).toBe(403);
+      expect((await api().post(`/api/platform/staff/${staffId}/reset-mfa`).set(auth(supportToken))).status).toBe(403);
+
+      const reset = await api().post(`/api/platform/staff/${staffId}/reset-mfa`).set(auth(ownerToken));
+      expect(reset.status).toBe(200);
+      expect(reset.body.data.message).toMatch(/reset for Reset Target/i);
+
+      expect((await api().get('/api/auth/me').set(auth(staffToken))).status).toBe(401);
+      expect((await api().get('/api/auth/me').set(auth(secondToken))).status).toBe(401);
+      const row = await prisma.user.findUniqueOrThrow({ where: { id: staffId }, select: { mfaEnabled: true, mfaSecret: true, mfaPendingSecret: true, _count: { select: { recoveryCodes: true, sessions: true } } } });
+      expect(row.mfaEnabled).toBe(false);
+      expect(row.mfaSecret).toBeNull();
+      expect(row.mfaPendingSecret).toBeNull();
+      expect(row._count.recoveryCodes).toBe(0);
+      expect(row._count.sessions).toBe(0);
+
+      const audit = await prisma.platformAuditLog.findFirst({ where: { action: 'PLATFORM_STAFF_MFA_RESET', targetId: staffId } });
+      expect(audit?.actorId).toBe((await prisma.user.findFirstOrThrow({ where: { email: `platform.owner.${runId}@emr.test` } })).id);
+
+      const again = await api().post(`/api/platform/staff/${staffId}/reset-mfa`).set(auth(ownerToken));
+      expect(again.status).toBe(400);
+      expect(again.body.message).toMatch(/not enabled/i);
     });
   });
 });

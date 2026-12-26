@@ -182,4 +182,28 @@ describe('Session notice and session controls', () => {
     const active = await prisma.session.count({ where: { userId, expiresAt: { gt: new Date() } } });
     expect(active).toBe(5);
   });
+
+  it('changing password signs out every other session and keeps the current device signed in', async () => {
+    const current = (await login('Device-A')).body.data.token as string;
+    const other = (await login('Device-B')).body.data.token as string;
+    const newPassword = `test-only-${runId}-Bb2!`;
+
+    const changed = await api().post('/api/auth/change-password')
+      .set('Authorization', `Bearer ${current}`)
+      .send({ currentPassword: password, newPassword, confirmPassword: newPassword });
+    expect(changed.status).toBe(200);
+    expect(changed.body.message).toMatch(/1 other session was signed out/i);
+
+    expect((await api().get('/api/auth/me').set('Authorization', `Bearer ${current}`)).status).toBe(200);
+    expect((await api().get('/api/auth/me').set('Authorization', `Bearer ${other}`)).status).toBe(401);
+    expect((await api().post('/api/auth/login').send({ email, password })).status).toBe(401);
+
+    // Restore the fixture password so later runs and cleanup keep the same credentials.
+    const relogin = await api().post('/api/auth/login').send({ email, password: newPassword });
+    expect(relogin.status).toBe(200);
+    const restored = await api().post('/api/auth/change-password')
+      .set('Authorization', `Bearer ${relogin.body.data.token}`)
+      .send({ currentPassword: newPassword, newPassword: password, confirmPassword: password });
+    expect(restored.status).toBe(200);
+  });
 });

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { platformService, formatDate, apiErrorMessage } from '../../services/saasService';
 import { useAuth } from '../../context/AuthContext';
-import { buttonGhost, buttonPrimary, ErrorNote, Field, Flyout, GlassCard, inputCls, Skeleton, StatusPill } from '../../components/platform/ui';
+import { buttonGhost, buttonPrimary, ErrorNote, Field, Flyout, GlassCard, inputCls, StatusPill } from '../../components/platform/ui';
 
 const emptyForm = { email: '', firstName: '', lastName: '', role: 'PLATFORM_SUPPORT', password: '' };
 
@@ -17,6 +17,7 @@ export const PlatformStaff: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [edit, setEdit] = useState<any>(null);
   const [editForm, setEditForm] = useState({ role: 'PLATFORM_SUPPORT', password: '' });
+  const [mfaResetTarget, setMfaResetTarget] = useState<any>(null);
 
   const load = useCallback(() => {
     setError(null);
@@ -51,6 +52,17 @@ export const PlatformStaff: React.FC = () => {
       await platformService.updateStaff(edit.id, { role: editForm.role, ...(editForm.password ? { password: editForm.password } : {}) });
       setNotice(`${edit.firstName}'s access was updated.`); setEdit(null); load();
     } catch (err) { setActionError(apiErrorMessage(err)); } finally { setBusy(null); }
+  };
+
+  const resetMfa = async () => {
+    if (!mfaResetTarget) return;
+    setBusy(`mfa-${mfaResetTarget.id}`); setActionError(null); setNotice(null);
+    try {
+      const res = await platformService.resetStaffMfa(mfaResetTarget.id);
+      setNotice(res.message);
+      setMfaResetTarget(null);
+      load();
+    } catch (err) { setActionError(apiErrorMessage(err, 'Could not reset two-factor authentication.')); } finally { setBusy(null); }
   };
 
   return (
@@ -88,8 +100,11 @@ export const PlatformStaff: React.FC = () => {
                     <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{formatDate(m.createdAt)}</td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       {isOwner && m.id !== user?.id && (
-                        <div className="inline-flex gap-2">
+                        <div className="inline-flex flex-wrap justify-end gap-x-3 gap-y-1">
                           <button className="text-xs font-semibold text-lime-700 dark:text-lime-400 hover:underline" onClick={() => { setEdit(m); setEditForm({ role: m.role, password: '' }); }}>Edit</button>
+                          {m.mfaEnabled && (
+                            <button className="text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline" onClick={() => { setActionError(null); setNotice(null); setMfaResetTarget(m); }}>Reset MFA</button>
+                          )}
                           <button disabled={busy === m.id} className="text-xs font-semibold text-rose-600 hover:underline disabled:opacity-50" onClick={() => { if (window.confirm(`${m.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'} ${m.firstName} ${m.lastName}?`)) void toggleStatus(m); }}>{m.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}</button>
                         </div>
                       )}
@@ -139,6 +154,36 @@ export const PlatformStaff: React.FC = () => {
             <div className="flex gap-2">
               <button disabled={busy === edit.id} className={buttonPrimary + ' flex-1'} onClick={saveEdit}>{busy === edit.id ? 'Saving…' : 'Save changes'}</button>
               <button className={buttonGhost} onClick={() => setEdit(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+      </Flyout>
+
+      <Flyout open={Boolean(mfaResetTarget)} onClose={() => { if (!busy?.startsWith('mfa-')) setMfaResetTarget(null); }} title="Reset two-factor authentication" width="max-w-md">
+        {mfaResetTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-4 flex gap-3">
+              <svg className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+              </svg>
+              <div className="text-sm text-amber-800 dark:text-amber-200">
+                <p className="font-semibold">This signs {mfaResetTarget.firstName} {mfaResetTarget.lastName} out everywhere.</p>
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                  Their authenticator, recovery codes and all active sessions will be removed. They can sign in with their password and set up a new authenticator. Use this only when they have lost their device or cannot pass the second step.
+                </p>
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-4 py-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Account</p>
+              <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-white">{mfaResetTarget.firstName} {mfaResetTarget.lastName}</p>
+              <p className="text-xs text-slate-500 break-all">{mfaResetTarget.email} · {mfaResetTarget.role === 'PLATFORM_OWNER' ? 'Platform owner' : 'Support staff'}</p>
+            </div>
+            {actionError && <ErrorNote message={actionError} />}
+            <div className="flex gap-2">
+              <button disabled={busy === `mfa-${mfaResetTarget.id}`} className="flex-1 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:shadow-md disabled:opacity-60" onClick={() => { void resetMfa(); }}>
+                {busy === `mfa-${mfaResetTarget.id}` ? 'Resetting…' : 'Reset MFA and sign out'}
+              </button>
+              <button disabled={busy === `mfa-${mfaResetTarget.id}`} className={buttonGhost} onClick={() => setMfaResetTarget(null)}>Cancel</button>
             </div>
           </div>
         )}

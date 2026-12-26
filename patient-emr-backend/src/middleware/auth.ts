@@ -106,9 +106,9 @@ export const authenticate = async (
     res.setHeader('X-Session-Timeout', String(sessionTimeout));
 
     req.user = {
-      userId: decoded.userId,
-      email: decoded.email,
-      role: decoded.role,
+      userId: session.user.id,
+      email: session.user.email,
+      role: session.user.role,
       organisationId: session.user.organisationId,
     };
     req.sessionId = session.id;
@@ -138,6 +138,32 @@ export const authorize = (...roles: UserRole[]) => {
 
     next();
   };
+};
+
+/**
+ * Middleware: platform owners must have two-factor authentication enabled.
+ * Support staff are encouraged to enrol but not blocked. Auth endpoints (including MFA
+ * setup and recovery) stay reachable so an owner can complete enrolment or sign out.
+ */
+export const requirePlatformMfa = async (
+  req: Request,
+  _res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new ApiError(401, 'Authentication required.');
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.userId },
+      select: { role: true, mfaEnabled: true },
+    });
+    if (!user) throw new ApiError(401, 'Account not found. Please log in again.');
+    if (user.role === UserRole.PLATFORM_OWNER && !user.mfaEnabled) {
+      throw new ApiError(403, 'Two-factor authentication is required for platform owners. Set it up under Security to unlock the platform console.', { code: 'MFA_SETUP_REQUIRED' });
+    }
+    next();
+  } catch (error) {
+    next(error);
+  }
 };
 
 /**
