@@ -8,7 +8,9 @@ import { generateToken } from '../utils/jwt';
 import { validateEmail, validateName, validatePassword, sanitizeString } from '../utils/validation';
 import { loadPlatformSettings, parseRetentionOptions } from '../utils/subscription';
 import { planPrice } from '../utils/platformBilling';
-import { sendEmail } from '../utils/email';
+import { sendEmail, escapeHtml } from '../utils/email';
+import { hashOpaqueToken } from '../utils/tokenHash';
+import { loadSettings } from '../utils/settings';
 
 /**
  * Public, unauthenticated endpoints: pricing, branding for the sign-in page, and self-serve
@@ -74,27 +76,38 @@ router.get('/branding', async (req: Request, res: Response, next: NextFunction) 
   }
 });
 
-// --- sign-up rate limit: new clinics per IP per hour (in-memory, per process) ---
-const signupAttempts = new Map<string, number[]>();
+// --- sign-up rate limit: new clinics per IP per hour, persisted in the database so a
+// restart or a second app instance does not reset the allowance. ---
 const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 // SIGNUP_MAX_PER_HOUR overrides the default; 20/hour still stops abuse but leaves room for retries on shared IPs.
 const signupMax = (): number => {
   const configured = parseInt(process.env.SIGNUP_MAX_PER_HOUR ?? '', 10);
   return Number.isInteger(configured) && configured > 0 ? configured : 20;
 };
-const allowSignup = (ip: string): boolean => {
-  const now = Date.now();
-  const recent = (signupAttempts.get(ip) ?? []).filter((t) => now - t < SIGNUP_WINDOW_MS);
-  if (recent.length >= signupMax()) {
-    signupAttempts.set(ip, recent);
-    return false;
+const signupLimiter = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = new Date();
+    const windowStart = new Date(now.getTime() - SIGNUP_WINDOW_MS);
+    const recent = await prisma.signupAttempt.count({
+      where: { ipAddress: ip, createdAt: { gte: windowStart } },
+    });
+    if (recent >= signupMax()) {
+      res.setHeader('Retry-After', String(Math.ceil(SIGNUP_WINDOW_MS / 1000)));
+      res.status(429).json({ success: false, message: 'Too many sign-up attempts from this address. Please try again later.' });
+      return;
+    }
+    await prisma.signupAttempt.create({
+      data: { ipAddress: ip, expiresAt: new Date(now.getTime() + SIGNUP_WINDOW_MS) },
+    });
+    // Opportunistic cleanup of expired rows; never blocks the request.
+    if (Math.random() < 0.02) {
+      prisma.signupAttempt.deleteMany({ where: { expiresAt: { lt: now } } }).catch(() => undefined);
+    }
+    next();
+  } catch (error) {
+    next(error);
   }
-  recent.push(now);
-  signupAttempts.set(ip, recent);
-  if (signupAttempts.size > 5000) {
-    for (const [key, times] of signupAttempts) if (times.every((t) => now - t >= SIGNUP_WINDOW_MS)) signupAttempts.delete(key);
-  }
-  return true;
 };
 
 const RESERVED_SLUGS = new Set(['platform', 'admin', 'api', 'www', 'app', 'login', 'signup', 'pricing', 'mail', 'ftp', 'support', 'billing', 'help', 'docs', 'status']);
@@ -109,10 +122,9 @@ const slugify = (input: string): string =>
     .slice(0, 30)
     .replace(/-+$/g, '');
 
-router.post('/signup', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/signup', signupLimiter, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const b = req.body ?? {};
-    if (!allowSignup(req.ip || 'unknown')) throw new ApiError(429, 'Too many sign-up attempts from this address. Please try again later.');
 
     const clinicName = sanitizeString(String(b.clinicName ?? '')).trim();
     if (clinicName.length < 2 || clinicName.length > 80) throw new ApiError(400, 'Clinic name must be between 2 and 80 characters.');
@@ -211,15 +223,19 @@ router.post('/signup', async (req: Request, res: Response, next: NextFunction) =
     });
 
     const token = generateToken({ userId: user.id, email: user.email, role: user.role });
-    const expiresAt = new Date(Date.now() + 8 * 60 * 60 * 1000);
+    // Same admin-configured session lifetime as a normal sign-in; only the digest is stored.
+    const { sessionTimeout } = await loadSettings(organisation.id);
+    const expiresAt = new Date(Date.now() + sessionTimeout * 60 * 1000);
     await prisma.session.create({
-      data: { userId: user.id, token, expiresAt, ipAddress: req.ip, userAgent: req.headers['user-agent'] },
+      data: { userId: user.id, token: hashOpaqueToken(token), expiresAt, ipAddress: req.ip, userAgent: req.headers['user-agent'] },
     });
 
+    const safeClinic = escapeHtml(clinicName);
+    const safePlatform = escapeHtml(settings.platformName);
     sendEmail({
       to: email,
       subject: `Welcome to ${settings.platformName} — ${clinicName} is ready`,
-      html: `<p>Hi ${user.firstName},</p><p>Your clinic <strong>${clinicName}</strong> is on ${settings.platformName} with a ${settings.trialDays}-day free trial ending on ${trialEndsAt.toDateString()}.</p><p>Sign in with <strong>${email}</strong> to add doctors and staff and see your first patients.</p><p>— ${settings.platformName}</p>`,
+      html: `<p>Hi ${escapeHtml(user.firstName)},</p><p>Your clinic <strong>${safeClinic}</strong> is on ${safePlatform} with a ${settings.trialDays}-day free trial ending on ${trialEndsAt.toDateString()}.</p><p>Sign in with <strong>${escapeHtml(email)}</strong> to add doctors and staff and see your first patients.</p><p>— ${safePlatform}</p>`,
     }).catch((error) => console.error('Welcome email failed:', error?.message));
 
     res.status(201).json({

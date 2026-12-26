@@ -131,14 +131,37 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     let closed = false;
     let failures = 0;
     let retryTimer: number | null = null;
+    let connecting = false;
 
     const parse = (e: Event): unknown => {
       try { return JSON.parse((e as MessageEvent).data); } catch { return null; }
     };
 
-    const connect = () => {
+    const scheduleRetry = (delayMs: number) => {
       if (closed) return;
-      source = new EventSource(`${API_BASE_URL}/notifications/stream?token=${encodeURIComponent(token)}`);
+      if (retryTimer) window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(connect, delayMs);
+    };
+
+    const connect = async () => {
+      if (closed || connecting) return;
+      connecting = true;
+      let ticket = '';
+      try {
+        ticket = (await notificationService.streamTicket()).ticket;
+      } catch {
+        /* API unreachable or session ended — fall back to the poll and retry politely */
+      }
+      connecting = false;
+      if (closed) return;
+      if (!ticket) {
+        failures += 1;
+        setConnected(false);
+        scheduleRetry(30000);
+        return;
+      }
+      // The ticket is stream-only and expires in minutes; on any drop we close and fetch a fresh one.
+      source = new EventSource(`${API_BASE_URL}/notifications/stream?ticket=${encodeURIComponent(ticket)}`);
 
       source.onopen = () => {
         failures = 0;
@@ -183,13 +206,11 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       source.onerror = () => {
         setConnected(false);
         failures += 1;
-        // After a few quick failures, tear the socket down and let the poll carry the bell;
-        // retry the stream politely every 30 s.
-        if (failures >= 3 && source) {
-          source.close();
-          source = null;
-          if (!closed) retryTimer = window.setTimeout(connect, 30000);
-        }
+        // Drop this socket (its ticket may have expired or the session ended) and reconnect
+        // with a fresh ticket after a backoff; the 60 s poll keeps the bell honest meanwhile.
+        source?.close();
+        source = null;
+        scheduleRetry(failures >= 3 ? 30000 : 1500 * failures);
       };
     };
 

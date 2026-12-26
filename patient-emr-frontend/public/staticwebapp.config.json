@@ -4,7 +4,14 @@
     "exclude": ["/media/*", "/static/*", "*.{js,css,png,jpg,jpeg,gif,svg,ico,json,map,txt,webmanifest,mp4}"]
   },
   "globalHeaders": {
-    "cache-control": "no-cache"
+    "cache-control": "no-cache",
+    "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https://api.task-app.online https://api.paystack.co; frame-src 'self' https://checkout.paystack.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.paystack.com; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "cross-origin-opener-policy": "same-origin-allow-popups"
   },
   "mimeTypes": {
     ".mp4": "video/mp4"

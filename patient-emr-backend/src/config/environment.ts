@@ -18,7 +18,7 @@ export const config = {
 
   // JWT
   jwtSecret: process.env.JWT_SECRET || 'your_jwt_secret_key_change_in_production',
-  jwtExpiration: process.env.JWT_EXPIRATION || '24h',
+  jwtExpiration: process.env.JWT_EXPIRATION || '8h',
 
   // CORS
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:3000',

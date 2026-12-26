@@ -28,10 +28,16 @@ const isOwnOrigin = (origin: string, req?: Request): boolean => {
  * produces a link that opens the API, not the app.
  */
 export const publicAppUrl = (req?: Request): string => {
-  const configured = process.env.FRONTEND_URL || process.env.APP_URL;
+  const configured = (process.env.FRONTEND_URL || process.env.APP_URL || '').trim();
   if (configured) return configured.replace(/\/+$/, '');
 
-  // Without explicit config, trust the browser's Origin only if it is not the API itself.
+  // Never derive the app URL from request headers in production: a forged Origin header
+  // would redirect password-reset and invite links to an attacker-controlled host.
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('FRONTEND_URL is not configured.');
+  }
+
+  // Development without explicit config: trust the browser's Origin only if it is not the API itself.
   const origin = req?.headers.origin;
   if (origin && !isOwnOrigin(origin, req)) return origin.replace(/\/+$/, '');
 

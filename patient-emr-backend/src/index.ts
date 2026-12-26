@@ -3,8 +3,12 @@ dotenv.config();
 
 import app from './app';
 import { startSubscriptionRenewals } from './utils/subscriptionRenewal';
+import { validateStartupEnv } from './utils/startupConfig';
 
 const PORT = process.env.PORT || 3001;
+
+// Refuse to boot in production with missing JWT_SECRET / FRONTEND_URL / DATABASE_URL.
+validateStartupEnv();
 
 // ============================================================================
 // SERVER STARTUP

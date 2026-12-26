@@ -1,4 +1,13 @@
-import nodemailer from 'nodemailer';
+import nodemailer, { Transporter } from 'nodemailer';
+
+/** Escape a value before placing it in HTML (names and other fields can contain markup). */
+export const escapeHtml = (value: string | number): string =>
+  String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 interface EmailOptions {
   to: string;
@@ -39,9 +48,9 @@ const createTransporter = async () => {
   });
 };
 
-let transporterPromise: Promise<nodemailer.Transporter> | null = null;
+let transporterPromise: Promise<Transporter> | null = null;
 
-const getTransporter = (): Promise<nodemailer.Transporter> => {
+const getTransporter = (): Promise<Transporter> => {
   if (!transporterPromise) {
     transporterPromise = createTransporter().catch((error) => {
       transporterPromise = null; // let the next send retry instead of caching the failure
@@ -124,31 +133,31 @@ export const emailTemplates = {
             <p>Healthcare Management Reimagined</p>
           </div>
           <div class="body">
-            <p class="greeting">Welcome, ${firstName}! 👋</p>
+            <p class="greeting">Welcome, ${escapeHtml(firstName)}! 👋</p>
             <p class="text">
               Your account has been created by the system administrator. You now have access to the 
-              Patient EMR System as a <span class="role-badge">${role}</span>.
+              Patient EMR System as a <span class="role-badge">${escapeHtml(role)}</span>.
             </p>
             <div class="credentials-box">
               <h3>🔐 Your Login Credentials</h3>
               <div class="credential-row">
                 <span class="credential-label">Email Address</span>
-                <span class="credential-value">${email}</span>
+                <span class="credential-value">${escapeHtml(email)}</span>
               </div>
               <div class="credential-row">
                 <span class="credential-label">Temporary Password</span>
-                <span class="credential-value">${tempPassword}</span>
+                <span class="credential-value">${escapeHtml(tempPassword)}</span>
               </div>
               <div class="credential-row">
                 <span class="credential-label">Role</span>
-                <span class="credential-value">${role}</span>
+                <span class="credential-value">${escapeHtml(role)}</span>
               </div>
             </div>
             <div class="warning">
               ⚠️ <strong>Important:</strong> Please change your password immediately after your first login. 
               This temporary password will expire in 48 hours.
             </div>
-            <a href="${process.env.FRONTEND_URL || 'http://localhost:3000'}/login" class="cta-button">
+            <a href="${escapeHtml(process.env.FRONTEND_URL || 'http://localhost:3000')}/login" class="cta-button">
               Login to Your Account →
             </a>
             <p class="text">
@@ -194,18 +203,18 @@ export const emailTemplates = {
             <p>Patient EMR System</p>
           </div>
           <div class="body">
-            <p class="greeting">Hi ${firstName},</p>
+            <p class="greeting">Hi ${escapeHtml(firstName)},</p>
             <p class="text">
               We received a request to reset your password. Click the button below to create a new password.
               If you didn't request this, you can safely ignore this email.
             </p>
-            <a href="${resetUrl}" class="cta-button">Reset My Password →</a>
+            <a href="${escapeHtml(resetUrl)}" class="cta-button">Reset My Password →</a>
             <div class="expiry-note">
               ⏰ This link will expire in <strong>24 hours</strong>. After that, you'll need to request a new reset link.
             </div>
             <p class="text" style="margin-top: 24px; font-size: 13px; color: #9CA3AF;">
               If the button doesn't work, copy and paste this URL into your browser:<br>
-              <a href="${resetUrl}" style="color: #4A90E2; word-break: break-all;">${resetUrl}</a>
+              <a href="${resetUrl}" style="color: #4A90E2; word-break: break-all;">${escapeHtml(resetUrl)}</a>
             </p>
           </div>
           <div class="footer">
@@ -240,7 +249,7 @@ export const emailTemplates = {
         <div class="container">
           <div class="header"><h1>✅ Password Updated</h1></div>
           <div class="body">
-            <p class="text">Hi ${firstName},</p>
+            <p class="text">Hi ${escapeHtml(firstName)},</p>
             <div class="success-box">
               <p style="color: #16A34A; font-weight: 600; font-size: 16px; margin: 0;">Your password has been changed successfully.</p>
             </div>
@@ -277,18 +286,18 @@ export const emailTemplates = {
         <div class="container">
           <div class="header"><h1>You've been invited</h1></div>
           <div class="body">
-            <p class="text">Hi ${firstName},</p>
+            <p class="text">Hi ${escapeHtml(firstName)},</p>
             <p class="text">
-              You've been invited to join Patient EMR as <strong>${roleLabel}</strong>.
+              You've been invited to join Patient EMR as <strong>${escapeHtml(roleLabel)}</strong>.
               Click the button below to choose your password and activate your account.
             </p>
-            <a href="${inviteUrl}" class="cta-button">Accept Invitation →</a>
+            <a href="${escapeHtml(inviteUrl)}" class="cta-button">Accept Invitation →</a>
             <div class="expiry-note">
               ⏰ This invitation link works once and expires in <strong>${expiresInHours} hours</strong>.
             </div>
             <p class="text" style="margin-top: 24px; font-size: 13px; color: #9CA3AF;">
               If the button doesn't work, copy and paste this URL into your browser:<br>
-              <a href="${inviteUrl}" style="color: #4A90E2; word-break: break-all;">${inviteUrl}</a>
+              <a href="${inviteUrl}" style="color: #4A90E2; word-break: break-all;">${escapeHtml(inviteUrl)}</a>
             </p>
           </div>
           <div class="footer"><p>© ${new Date().getFullYear()} Patient EMR System</p></div>

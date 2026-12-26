@@ -11,6 +11,7 @@ import { logActivity } from '../middleware/activityLogger';
 import { loadSettings, LOCKOUT_MINUTES } from '../utils/settings';
 import { isPlatformRole, organisationAccessError } from '../utils/subscription';
 import { publicAppUrl } from '../utils/appUrl';
+import { hashOpaqueToken } from '../utils/tokenHash';
 
 // Devices that can be signed in to one account at the same time.
 const MAX_SESSIONS = 5;
@@ -185,7 +186,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
     await prisma.session.create({
       data: {
         userId: user.id,
-        token,
+        token: hashOpaqueToken(token),
         expiresAt,
         ipAddress: req.ip,
         userAgent: req.headers['user-agent'],
@@ -239,7 +240,7 @@ export const logout = async (req: Request, res: Response, next: NextFunction): P
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.substring(7);
-      await prisma.session.deleteMany({ where: { token } });
+      await prisma.session.deleteMany({ where: { token: hashOpaqueToken(token) } });
     }
 
     if (req.user) {
@@ -281,15 +282,13 @@ export const forgotPassword = async (req: Request, res: Response, next: NextFunc
       await prisma.user.update({
         where: { id: user.id },
         data: {
-          resetToken,
+          // Only the digest is stored; the raw token exists solely in the emailed link.
+          resetToken: hashOpaqueToken(resetToken),
           resetTokenExpiry,
         },
       });
 
       const resetUrl = `${publicAppUrl(req)}/reset-password?token=${resetToken}`;
-      if (process.env.NODE_ENV !== 'production') {
-        console.log('🔑 Password reset link:', resetUrl);
-      }
       const template = emailTemplates.passwordReset(user.firstName, resetUrl);
 
       await sendEmail({
@@ -320,7 +319,7 @@ export const resetPassword = async (req: Request, res: Response, next: NextFunct
   try {
     const { token, password, confirmPassword } = req.body;
 
-    if (!token) {
+    if (typeof token !== 'string' || !token) {
       throw new ApiError(400, 'Reset token is required.');
     }
 
@@ -340,10 +339,10 @@ export const resetPassword = async (req: Request, res: Response, next: NextFunct
       });
     }
 
-    // Find user with valid reset token
+    // Find user with valid reset token (lookup by digest of the emailed token)
     const user = await prisma.user.findFirst({
       where: {
-        resetToken: token,
+        resetToken: hashOpaqueToken(token),
         resetTokenExpiry: { gt: new Date() },
       },
     });

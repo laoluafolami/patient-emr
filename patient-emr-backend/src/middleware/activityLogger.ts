@@ -2,15 +2,11 @@ import { Request, Response, NextFunction } from 'express';
 import prisma from '../lib/prisma';
 
 /**
- * Get the real client IP address, accounting for proxies
+ * Client IP for audit logs. Uses Express's `req.ip`, which honours the configured
+ * `trust proxy` hop count, instead of blindly trusting the first X-Forwarded-For entry
+ * (which any caller can forge on a direct connection).
  */
 const getClientIp = (req: Request): string => {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (forwarded) {
-    // x-forwarded-for can be a comma-separated list; take the first (original client)
-    const ips = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-    return ips.split(',')[0].trim();
-  }
   return req.ip || req.socket?.remoteAddress || 'unknown';
 };
 

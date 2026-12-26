@@ -594,6 +594,8 @@ export const notificationService = {
     return (await apiClient.get<{ success: boolean; data: { notifications: AppNotification[]; unreadCount: number } }>(`/notifications${qs ? `?${qs}` : ''}`)).data.data;
   },
   unreadCount: async () => (await apiClient.get<{ success: boolean; data: { unreadCount: number } }>('/notifications/unread-count')).data.data.unreadCount,
+  // Short-lived ticket exchanged for the SSE stream URL; the session JWT never goes in a query string.
+  streamTicket: async () => (await apiClient.post<{ success: boolean; data: { ticket: string; expiresInSeconds: number } }>('/notifications/stream-ticket')).data.data,
   markRead: async (id: string) => (await apiClient.patch(`/notifications/${id}/read`)).data,
   markAllRead: async () => (await apiClient.patch('/notifications/read-all')).data,
   dismiss: async (id: string) => (await apiClient.delete(`/notifications/${id}`)).data,

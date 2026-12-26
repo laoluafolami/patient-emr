@@ -23,8 +23,8 @@ const formatBytes = (bytes: number): string => {
   return `${bytes} B`;
 };
 
-// GET /api/system/monitor — live system health, metrics and active sessions
-router.get('/monitor', async (_req: Request, res: Response, next: NextFunction) => {
+// GET /api/system/monitor — live system health, metrics and active sessions of the caller's clinic
+router.get('/monitor', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const now = new Date();
     let dbStatus: 'operational' | 'down' = 'operational';
@@ -61,14 +61,22 @@ router.get('/monitor', async (_req: Request, res: Response, next: NextFunction) 
     const apiUptimePct = 100; // process is up if this handler is running
     const smtpConfigured = Boolean(process.env.SMTP_HOST);
 
-    const sessions = dbStatus === 'operational'
-      ? await prisma.session.findMany({
-          where: { expiresAt: { gt: now } },
-          orderBy: { createdAt: 'desc' },
-          take: 50,
-          include: { user: { select: { firstName: true, lastName: true, role: true } } },
-        })
-      : [];
+    // Clinic admins only ever see sessions belonging to their own clinic (tenant boundary).
+    const sessionWhere = {
+      expiresAt: { gt: now },
+      user: { organisationId: req.user!.organisationId },
+    };
+    const [sessions, activeSessionCount] = dbStatus === 'operational'
+      ? await Promise.all([
+          prisma.session.findMany({
+            where: sessionWhere,
+            orderBy: { createdAt: 'desc' },
+            take: 50,
+            include: { user: { select: { firstName: true, lastName: true, role: true } } },
+          }),
+          prisma.session.count({ where: sessionWhere }),
+        ])
+      : [[], 0];
 
     const storageLimitBytes = 1024 ** 3; // 1 GB reference quota shown as a percentage
     const storagePercent = Math.min(100, Math.round((dbSizeBytes / storageLimitBytes) * 1000) / 10);
@@ -107,7 +115,7 @@ router.get('/monitor', async (_req: Request, res: Response, next: NextFunction) 
         icon: '🔐',
         status: dbStatus,
         uptime: dbStatus === 'operational' ? formatUptime(dbUptimeSeconds) : '—',
-        responseTime: `${sessions.length} active`,
+        responseTime: `${activeSessionCount} active`,
         detail: 'Database-backed JWT sessions',
       },
     ];
@@ -136,7 +144,7 @@ router.get('/monitor', async (_req: Request, res: Response, next: NextFunction) 
           processUptimeSeconds: Math.round(processUptimeSeconds),
           processUptime: formatUptime(processUptimeSeconds),
           dbUptime: formatUptime(dbUptimeSeconds),
-          activeSessions: sessions.length,
+          activeSessions: activeSessionCount,
         },
         responseSeries: hourlySeries(now),
         sampleCount: getRequestSamples().length,
@@ -155,12 +163,20 @@ router.get('/monitor', async (_req: Request, res: Response, next: NextFunction) 
   }
 });
 
-// POST /api/system/sessions/:id/logout — admin revokes an active session
+// POST /api/system/sessions/:id/logout — clinic admin revokes an active session in their clinic
 router.post('/sessions/:id/logout', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const session = await prisma.session.findUnique({ where: { id: req.params.id } });
+    // Scoped to the caller's clinic so an admin cannot revoke another clinic's session
+    // (including the platform owner's) by guessing or replaying an id.
+    const session = await prisma.session.findFirst({
+      where: { id: req.params.id, user: { organisationId: req.user!.organisationId } },
+    });
     if (!session) throw new ApiError(404, 'Session not found.');
-    await prisma.session.delete({ where: { id: session.id } });
+    // deleteMany scoped to the same clinic id: no-op if it was revoked a moment ago.
+    const deleted = await prisma.session.deleteMany({
+      where: { id: session.id, user: { organisationId: req.user!.organisationId } },
+    });
+    if (deleted.count === 0) throw new ApiError(404, 'Session not found.');
     await logActivity(req.user!.userId, 'SESSION_REVOKED', 'sessions', session.id, { targetUserId: session.userId }, req);
     res.json({ success: true, message: 'Session revoked.' });
   } catch (error) {
