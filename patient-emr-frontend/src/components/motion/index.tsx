@@ -32,6 +32,26 @@ export const staggerContainer: Variants = {
   show: { transition: { staggerChildren: 0.07, delayChildren: 0.04 } },
 };
 
+/**
+ * Animates the incoming route without holding the old page on screen while it exits.
+ * Exit-gated transitions (AnimatePresence mode="wait") can leave a blank outlet when an exit
+ * animation never finishes, so navigation must mount the new page immediately.
+ */
+export const RouteTransition: React.FC<{ routeKey: string; children: React.ReactNode }> = ({ routeKey, children }) => {
+  const reduce = useReducedMotion();
+  if (reduce) return <>{children}</>;
+  return (
+    <motion.div
+      key={routeKey}
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.28, ease: EASE_OUT }}
+    >
+      {children}
+    </motion.div>
+  );
+};
+
 /** Wraps every route page in a soft enter/exit transition. */
 export const PageTransition: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => {
   const reduce = useReducedMotion();
