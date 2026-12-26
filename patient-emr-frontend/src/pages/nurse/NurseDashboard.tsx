@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { getClinicBrandName } from '../../utils/clinicBrand';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import { ToastContainer, useToast } from '../../components';
@@ -295,7 +296,7 @@ export const NurseDashboard: React.FC = () => {
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 p-6 text-white shadow-elevation-3">
         <div className="absolute -top-8 -right-8 w-40 h-40 rounded-full bg-white/10 blur-2xl" />
         <div className="relative">
-          <p className="text-emerald-100 text-sm font-medium mb-1">Welcome back 👩‍⚕️</p>
+          <p className="text-emerald-100 text-sm font-medium mb-1">{getClinicBrandName(user?.organisation)} · Welcome back 👩‍⚕️</p>
           <h1 className="text-2xl font-bold font-headline mb-1">{user?.firstName} {user?.lastName}</h1>
           <p className="text-emerald-100 text-sm">
             {data?.todayAppointments.length ?? 0} appointment{(data?.todayAppointments.length ?? 0) === 1 ? '' : 's'} scheduled today · {data?.totalPatients ?? 0} patients registered.

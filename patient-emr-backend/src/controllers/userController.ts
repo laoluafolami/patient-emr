@@ -95,11 +95,16 @@ export const createUser = async (req: Request, res: Response, next: NextFunction
     });
 
     // Send welcome email with credentials
+    const organisation = await prisma.organisation.findUnique({
+      where: { id: req.user!.organisationId },
+      select: { name: true, displayName: true },
+    });
     const template = emailTemplates.welcomeNewUser(
       user.firstName,
       user.email,
       tempPassword,
-      user.role.toLowerCase()
+      user.role.toLowerCase(),
+      organisation
     );
 
     await sendEmail({
@@ -324,16 +329,21 @@ export const adminResetPassword = async (req: Request, res: Response, next: Next
     await prisma.session.deleteMany({ where: { userId: id } });
 
     // Send email with new credentials
+    const organisation = await prisma.organisation.findUnique({
+      where: { id: user.organisationId },
+      select: { name: true, displayName: true },
+    });
     const template = emailTemplates.welcomeNewUser(
       user.firstName,
       user.email,
       tempPassword,
-      user.role.toLowerCase()
+      user.role.toLowerCase(),
+      organisation
     );
 
     await sendEmail({
       to: user.email,
-      subject: 'Your Password Has Been Reset — Patient EMR System',
+      subject: template.subject,
       html: template.html,
       text: template.text,
     });

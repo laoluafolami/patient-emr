@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { getClinicBrandName } from '../../utils/clinicBrand';
 import { EmptyState } from '../../components/dashboard/EmptyState';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
 import {
@@ -136,7 +137,7 @@ export const DoctorDashboard: React.FC = () => {
           <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-purple-500 to-indigo-400 p-6 text-white shadow-elevation-3">
             <div className="absolute -top-8 -right-8 w-40 h-40 rounded-full bg-white/10 blur-2xl" />
             <div className="relative">
-              <p className="text-purple-100 text-sm font-medium mb-1">Welcome back, Doctor 👨‍⚕️</p>
+              <p className="text-purple-100 text-sm font-medium mb-1">{getClinicBrandName(user?.organisation)} · Welcome back, Doctor 👨‍⚕️</p>
               <h1 className="text-2xl font-bold font-headline mb-1">Dr. {user?.firstName} {user?.lastName}</h1>
               <p className="text-purple-100 text-sm">
                 You have {todayTotal} appointment{todayTotal === 1 ? '' : 's'} scheduled today.

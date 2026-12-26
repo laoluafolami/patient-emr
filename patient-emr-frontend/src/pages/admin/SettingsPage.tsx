@@ -4,6 +4,8 @@ import { useApi } from '../../hooks/useApi';
 import { SystemMonitorData, SystemSettingValues, apiMessage, organisationService, settingsService, systemService } from '../../services/emrService';
 import { useToast, ToastContainer } from '../../components/Toast';
 import { AnimatePresence, ErrorPanel, motion, PageLoader, PageTransition, Reveal } from '../../components/motion';
+import { useAuth } from '../../context/AuthContext';
+import { getClinicBrandName } from '../../utils/clinicBrand';
 
 type NumericKey = Exclude<keyof SystemSettingValues, 'allowDoctorBillingView' | 'allowFrontDeskBillingView'>;
 
@@ -122,6 +124,7 @@ const formatGeneratedAt = (iso?: string): string => {
 export const SettingsPage: React.FC = () => {
   const reduce = useReducedMotion();
   const toast = useToast();
+  const { refreshUser } = useAuth();
   const { data, loading, error, reload } = useApi<SystemSettingValues>(() => settingsService.get(), []);
   const monitorApi = useApi<SystemMonitorData>(() => systemService.monitor(), []);
   const monitor = monitorApi.data;
@@ -137,7 +140,12 @@ export const SettingsPage: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     organisationService.get()
-      .then((org) => { if (!cancelled) { setOrgName(org.name); setSavedOrgName(org.name); } })
+      .then((org) => {
+        if (cancelled) return;
+        const brand = getClinicBrandName(org, org.name);
+        setOrgName(brand);
+        setSavedOrgName(brand);
+      })
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
@@ -147,9 +155,12 @@ export const SettingsPage: React.FC = () => {
     if (!orgDirty || orgState === 'saving') return;
     setOrgState('saving');
     try {
-      const res = await organisationService.update(orgName.trim());
-      setOrgName(res.data.organisation.name);
-      setSavedOrgName(res.data.organisation.name);
+      const clinicName = orgName.trim();
+      const res = await organisationService.update({ name: clinicName, displayName: clinicName });
+      const updated = getClinicBrandName(res.data.organisation, clinicName);
+      setOrgName(updated);
+      setSavedOrgName(updated);
+      await refreshUser();
       setOrgState('saved');
       toast.success('Clinic profile updated.');
       window.setTimeout(() => setOrgState('idle'), 2500);

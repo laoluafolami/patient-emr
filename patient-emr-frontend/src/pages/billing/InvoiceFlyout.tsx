@@ -14,6 +14,8 @@ import {
 } from '../../services/emrService';
 import { ClaimBadge, ClaimPipeline, InvoiceBadge, METHOD_META, Money, PaidMeter, Timeline } from './ui';
 import { ClaimControls } from './ClaimControls';
+import { useAuth } from '../../context/AuthContext';
+import { getClinicBrandName } from '../../utils/clinicBrand';
 
 const MANUAL_METHODS: PaymentMethod[] = ['CASH', 'TRANSFER', 'CARD', 'HMO'];
 const REFERENCE_NEEDED: PaymentMethod[] = ['TRANSFER', 'CARD', 'PAYSTACK'];
@@ -29,6 +31,8 @@ interface Props {
 }
 
 export const InvoiceFlyout: React.FC<Props> = ({ invoiceId, onClose, onChanged, canVoid, canManageClaim, canSettleClaim, canRequestLink }) => {
+  const { user } = useAuth();
+  const clinicName = getClinicBrandName(user?.organisation);
   const { toasts, success, error: toastError, removeToast } = useToast();
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [loading, setLoading] = useState(false);
@@ -176,7 +180,7 @@ export const InvoiceFlyout: React.FC<Props> = ({ invoiceId, onClose, onChanged, 
                 <div className="absolute -bottom-16 left-1/3 w-36 h-36 rounded-full bg-white/10 blur-2xl" />
                 <div className="relative flex items-start justify-between gap-4">
                   <div className="min-w-0">
-                    <p className="text-[11px] uppercase tracking-widest font-bold text-white/70">Invoice {invoice?.invoiceNumber || '…'}</p>
+                    <p className="text-[11px] uppercase tracking-widest font-bold text-white/70">{clinicName} · Invoice {invoice?.invoiceNumber || '…'}</p>
                     <h2 className="text-xl font-bold font-headline truncate mt-0.5">{invoice?.patient.name || 'Loading…'}</h2>
                     {invoice && (
                       <p className="text-xs text-white/80 mt-0.5">
