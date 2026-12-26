@@ -98,6 +98,9 @@ export const disableMfa = async (req: Request, res: Response, next: NextFunction
   try {
     const user = await loadUser(req.user!.userId);
     if (!user.mfaEnabled) throw new ApiError(400, 'Two-factor authentication is not enabled.');
+    if (user.role === 'PLATFORM_OWNER') {
+      throw new ApiError(400, 'Two-factor authentication is required for platform owners and cannot be turned off. Ask another platform owner to reset it if you need to move to a new device.');
+    }
 
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';

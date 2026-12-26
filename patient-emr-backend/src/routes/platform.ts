@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { BillingCycle, OrganisationStatus, Prisma, SubscriptionStatus, UserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { runUnscoped } from '../lib/tenant';
-import { authenticate, authorize } from '../middleware/auth';
+import { authenticate, authorize, requirePlatformMfa } from '../middleware/auth';
 import { ApiError } from '../middleware/errorHandler';
 import { validateEmail, validateName, validatePassword, sanitizeString } from '../utils/validation';
 import {
@@ -33,6 +33,7 @@ import {
 const router = Router();
 router.use(authenticate);
 router.use(authorize(UserRole.PLATFORM_OWNER, UserRole.PLATFORM_SUPPORT));
+router.use(requirePlatformMfa);
 
 type Handler = (req: Request, res: Response) => Promise<void>;
 const unscoped = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => {
@@ -747,6 +748,33 @@ router.patch(
     if (revokeSessions || b.status === 'INACTIVE') await prisma.session.deleteMany({ where: { userId: target.id } });
     await logPlatformAudit(req, 'PLATFORM_STAFF_UPDATED', 'user', target.id, { email: target.email, fields: Object.keys(data).map((k) => (k === 'password' ? 'passwordReset' : k)) });
     ok(res, updated);
+  })
+);
+
+router.post(
+  '/staff/:id/reset-mfa',
+  ownerOnly,
+  unscoped(async (req, res) => {
+    const target = await prisma.user.findFirst({
+      where: { id: req.params.id, organisationId: PLATFORM_ORGANISATION_ID, role: { in: PLATFORM_STAFF_ROLES } },
+      select: { id: true, email: true, firstName: true, lastName: true, role: true, mfaEnabled: true },
+    });
+    if (!target) throw new ApiError(404, 'Platform staff member not found.');
+    if (target.id === req.user!.userId) {
+      throw new ApiError(400, 'You cannot reset your own two-factor authentication. Ask another platform owner, or use the break-glass procedure.');
+    }
+    if (!target.mfaEnabled) throw new ApiError(400, 'Two-factor authentication is not enabled for this account.');
+
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: target.id }, data: { mfaEnabled: false, mfaSecret: null, mfaPendingSecret: null } }),
+      prisma.mfaRecoveryCode.deleteMany({ where: { userId: target.id } }),
+      prisma.session.deleteMany({ where: { userId: target.id } }),
+    ]);
+    await logPlatformAudit(req, 'PLATFORM_STAFF_MFA_RESET', 'user', target.id, { email: target.email, role: target.role });
+
+    ok(res, {
+      message: `Two-factor authentication was reset for ${target.firstName} ${target.lastName}. All their sessions were signed out, and they can set up a new authenticator after signing in.`,
+    });
   })
 );
 

@@ -13,6 +13,8 @@ const roleGradients: Record<string, string> = {
   LAB_TECHNICIAN: 'from-fuchsia-500 to-pink-400',
   ACCOUNTS: 'from-emerald-500 to-teal-400',
   PHARMACIST: 'from-teal-500 to-green-400',
+  PLATFORM_OWNER: 'from-lime-500 to-emerald-500',
+  PLATFORM_SUPPORT: 'from-lime-500 to-emerald-500',
 };
 
 const groupSecret = (secret: string) => secret.replace(/(.{4})/g, '$1 ').trim();
@@ -34,7 +36,8 @@ const DeviceIcon: React.FC<{ mobile: boolean; className?: string }> = ({ mobile,
   );
 
 export const SecurityPage: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, refreshUser } = useAuth();
+  const mfaRequired = user?.role === 'PLATFORM_OWNER';
   const [status, setStatus] = useState<MfaStatus | null>(null);
   const [stage, setStage] = useState<Stage>('idle');
   const [setupData, setSetupData] = useState<MfaSetupData | null>(null);
@@ -188,6 +191,7 @@ export const SecurityPage: React.FC = () => {
       setCodesTitle('Save your recovery codes');
       setStage('codes');
       await loadStatus();
+      await refreshUser();
     } catch (err: any) {
       setError(errMsg(err, 'That code was not accepted. Please try again.'));
     } finally {
@@ -203,7 +207,9 @@ export const SecurityPage: React.FC = () => {
       wasRegenerate
         ? 'New recovery codes generated. Your previous codes no longer work.'
         : enabled
-        ? 'Two-factor authentication is now on. You will be asked for a code each time you sign in.'
+        ? mfaRequired
+          ? 'Two-factor authentication is now on and your platform console is unlocked. You will be asked for a code each time you sign in.'
+          : 'Two-factor authentication is now on. You will be asked for a code each time you sign in.'
         : ''
     );
   };
@@ -287,6 +293,20 @@ export const SecurityPage: React.FC = () => {
         )}
       </AnimatePresence>
 
+      {mfaRequired && status && !enabled && stage === 'idle' && (
+        <div className="rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 p-4 flex items-start gap-3">
+          <svg className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+          </svg>
+          <div>
+            <p className="text-sm font-semibold text-amber-800 dark:text-amber-200">Two-factor authentication is required for platform owners</p>
+            <p className="text-xs text-amber-700 dark:text-amber-300 mt-0.5">
+              Set up your authenticator and save the recovery codes to unlock clinics, billing, staff and settings in the platform console.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Status card */}
       <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-elevation-1 p-6">
         <div className="flex items-start gap-4">
@@ -318,6 +338,8 @@ export const SecurityPage: React.FC = () => {
             <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
               {enabled
                 ? `Signing in to ${user?.email || 'your account'} needs your password and a 6-digit code from your authenticator app.`
+                : mfaRequired
+                ? 'Required for platform owners: add an authenticator app before you can use the platform console.'
                 : 'Add a second step to sign-in so a stolen password alone cannot open patient records.'}
             </p>
             {enabled && status && (
@@ -345,15 +367,25 @@ export const SecurityPage: React.FC = () => {
                   >
                     Generate new recovery codes
                   </button>
-                  <button
-                    onClick={() => { setAction('disable'); setStage('action'); setCode(''); setPassword(''); setError(''); setNotice(''); }}
-                    className="px-4 py-2.5 rounded-xl text-sm font-semibold text-error-600 dark:text-error-400 bg-error-50 dark:bg-error-950/30 hover:bg-error-100 dark:hover:bg-error-950/50 transition-all"
-                  >
-                    Turn off
-                  </button>
+                  {!mfaRequired && (
+                    <button
+                      onClick={() => { setAction('disable'); setStage('action'); setCode(''); setPassword(''); setError(''); setNotice(''); }}
+                      className="px-4 py-2.5 rounded-xl text-sm font-semibold text-error-600 dark:text-error-400 bg-error-50 dark:bg-error-950/30 hover:bg-error-100 dark:hover:bg-error-950/50 transition-all"
+                    >
+                      Turn off
+                    </button>
+                  )}
                 </>
               )}
             </div>
+            {mfaRequired && enabled && (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-3 flex items-start gap-1.5">
+                <svg className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                Required for platform owners and cannot be turned off. To move to a new phone, ask another platform owner to reset it under Staff, or use the break-glass procedure in DEPLOYMENT.md.
+              </p>
+            )}
           </div>
         </div>
       </div>

@@ -209,6 +209,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
           lastName: user.lastName,
           role: user.role,
           status: user.status,
+          mfaEnabled: user.mfaEnabled,
         },
         organisation: organisation
           ? {
@@ -471,14 +472,27 @@ export const changePassword = async (req: Request, res: Response, next: NextFunc
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { password: hashedPassword },
+    // A password change signs out every other device, keeping only the browser that made it.
+    const revoked = await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { password: hashedPassword },
+      });
+      const result = await tx.session.deleteMany({
+        where: { userId: user.id, ...(req.sessionId ? { id: { not: req.sessionId } } : {}) },
+      });
+      return result.count;
     });
 
-    await logActivity(user.id, 'PASSWORD_CHANGED', 'auth', user.id, undefined, req);
+    await logActivity(user.id, 'PASSWORD_CHANGED', 'auth', user.id, { otherSessionsRevoked: revoked }, req);
 
-    res.status(200).json({ success: true, message: 'Password changed successfully.' });
+    res.status(200).json({
+      success: true,
+      message:
+        revoked > 0
+          ? `Password changed successfully. ${revoked} other session${revoked === 1 ? ' was' : 's were'} signed out.`
+          : 'Password changed successfully.',
+    });
   } catch (error) {
     next(error);
   }
