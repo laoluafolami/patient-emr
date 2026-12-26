@@ -2,33 +2,46 @@ import { Router, Request, Response, NextFunction } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
 import { ApiError } from '../middleware/errorHandler';
-import { verifyToken } from '../utils/jwt';
+import { issueStreamTicket, resolveStreamTicket } from '../utils/streamTickets';
 import { subscribe, subscriberCount, emitToUser } from '../lib/realtime';
 
 const router = Router();
 
 const MAX_STREAMS_PER_USER = 10;
 
-// GET /api/notifications/stream?token=... — Server-Sent Events feed for the signed-in user.
-// EventSource cannot send an Authorization header, so the same session JWT the API uses is
-// passed as a query parameter and validated against the Session table directly.
+// POST /api/notifications/stream-ticket — exchange an authenticated session for a short-lived,
+// stream-only ticket. EventSource cannot send an Authorization header; using the session JWT
+// in the query string would leak it into access logs, proxies and browser history, whereas a
+// ticket is useless as an API credential and expires in minutes.
+router.post('/stream-ticket', authenticate, (req: Request, res: Response) => {
+  const { ticket, expiresInSeconds } = issueStreamTicket(req.sessionId || req.user!.userId, req.user!.userId);
+  res.json({ success: true, data: { ticket, expiresInSeconds } });
+});
+
+// GET /api/notifications/stream?ticket=... — Server-Sent Events feed for the signed-in user.
 router.get('/stream', async (req: Request, res: Response) => {
-  const token = typeof req.query.token === 'string' ? req.query.token : '';
-  if (!token) {
+  const ticket = typeof req.query.ticket === 'string' ? req.query.ticket : '';
+  if (!ticket) {
     res.status(401).json({ success: false, message: 'Authentication required.' });
     return;
   }
-  try {
-    verifyToken(token);
-  } catch {
-    res.status(401).json({ success: false, message: 'Invalid or expired session.' });
+  const resolved = resolveStreamTicket(ticket);
+  if (!resolved) {
+    res.status(401).json({ success: false, message: 'Invalid or expired stream ticket.' });
     return;
   }
 
+  // Re-check the underlying session on every new connection: revoking the session or
+  // suspending the user cuts off future streams even while a ticket is still unexpired.
   const session = await prisma.session
-    .findUnique({ where: { token }, include: { user: { select: { id: true, status: true } } } })
+    .findUnique({ where: { id: resolved.sessionId }, include: { user: { select: { id: true, status: true } } } })
     .catch(() => null);
-  if (!session || session.expiresAt < new Date() || session.user.status !== 'ACTIVE') {
+  if (
+    !session ||
+    session.userId !== resolved.userId ||
+    session.expiresAt < new Date() ||
+    session.user.status !== 'ACTIVE'
+  ) {
     res.status(401).json({ success: false, message: 'Session not found. Please log in again.' });
     return;
   }

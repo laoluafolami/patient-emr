@@ -173,8 +173,13 @@ describe('Notifications (in-app + email) and realtime delivery', () => {
     try {
       const port = (server.address() as any).port as number;
       const received: string[] = [];
+      // EventSource auth: exchange the session for a short-lived, stream-only ticket.
+      const ticketRes = await api().post('/api/notifications/stream-ticket').set(auth('doctor'));
+      expect(ticketRes.status).toBe(200);
+      const streamTicket = ticketRes.body.data.ticket as string;
+      expect(typeof streamTicket).toBe('string');
       const req = http.get(
-        `http://127.0.0.1:${port}/api/notifications/stream?token=${encodeURIComponent(tokens.doctor)}`,
+        `http://127.0.0.1:${port}/api/notifications/stream?ticket=${encodeURIComponent(streamTicket)}`,
         { headers: { Accept: 'text/event-stream' } }
       );
       await new Promise<void>((resolve, reject) => {
@@ -187,14 +192,25 @@ describe('Notifications (in-app + email) and realtime delivery', () => {
         });
         req.on('error', reject);
       });
-      // Invalid tokens are refused before a stream is opened.
+      // Invalid tickets are refused before a stream is opened.
       const bad = await new Promise<number>((resolve) => {
-        http.get(`http://127.0.0.1:${port}/api/notifications/stream?token=not-a-token`, (res) => {
+        http.get(`http://127.0.0.1:${port}/api/notifications/stream?ticket=not-a-ticket`, (res) => {
           res.resume();
           resolve(res.statusCode || 0);
         });
       });
       expect(bad).toBe(401);
+      // The raw session JWT is no longer accepted in the query string (it would leak into logs).
+      const rawJwt = await new Promise<number>((resolve) => {
+        http.get(`http://127.0.0.1:${port}/api/notifications/stream?token=${encodeURIComponent(tokens.doctor)}`, (res) => {
+          res.resume();
+          resolve(res.statusCode || 0);
+        });
+      });
+      expect(rawJwt).toBe(401);
+      // Tickets require an authenticated session to obtain.
+      const anonymousTicket = await api().post('/api/notifications/stream-ticket');
+      expect(anonymousTicket.status).toBe(401);
 
       const sent = await api().post('/api/messages').set(auth('patientA')).send({
         receiverId: doctorId,

@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyToken } from '../utils/jwt';
+import { hashOpaqueToken } from '../utils/tokenHash';
 import { UserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { ApiError } from './errorHandler';
@@ -52,9 +53,9 @@ export const authenticate = async (
       throw new ApiError(401, 'Invalid authentication token.');
     }
 
-    // Check if session exists and is valid
+    // Sessions are stored by token digest, never the bearer token itself
     const session = await prisma.session.findUnique({
-      where: { token },
+      where: { token: hashOpaqueToken(token) },
       include: { user: { select: { id: true, email: true, role: true, status: true, organisationId: true } } },
     });
 

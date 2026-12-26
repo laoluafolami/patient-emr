@@ -1,11 +1,21 @@
 import jwt from 'jsonwebtoken';
-import { randomUUID } from 'crypto';
-import { UserRole } from '@prisma/client';
+import { randomBytes, randomUUID } from 'crypto';
 import { JwtPayload } from '../types';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'fallback-secret-change-in-production';
-const JWT_EXPIRATION = process.env.JWT_EXPIRATION || '24h';
-const REFRESH_EXPIRATION = '7d';
+// Development-only placeholder. In production a missing JWT_SECRET is a startup error
+// (see utils/startupConfig.ts) and every signing/verification call refuses to fall back.
+const DEV_FALLBACK_SECRET = 'dev-only-insecure-secret-change-me';
+
+const jwtSecret = (): string => {
+  const configured = process.env.JWT_SECRET;
+  if (configured && configured.trim()) return configured;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET must be set in production.');
+  }
+  return DEV_FALLBACK_SECRET;
+};
+
+const jwtExpiration = (): string => process.env.JWT_EXPIRATION || '8h';
 
 /**
  * Generate an access JWT token
@@ -13,16 +23,7 @@ const REFRESH_EXPIRATION = '7d';
 export const generateToken = (payload: Omit<JwtPayload, 'iat' | 'exp'>): string => {
   // jti keeps every session token unique: without it, two sign-ins in the same second
   // produce identical JWTs and the second Session row collides on the unique token column.
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRATION, jwtid: randomUUID() } as jwt.SignOptions);
-};
-
-/**
- * Generate a refresh token (longer lived)
- */
-export const generateRefreshToken = (userId: string): string => {
-  return jwt.sign({ userId, type: 'refresh' }, JWT_SECRET, {
-    expiresIn: REFRESH_EXPIRATION,
-  } as jwt.SignOptions);
+  return jwt.sign(payload, jwtSecret(), { expiresIn: jwtExpiration(), jwtid: randomUUID() } as jwt.SignOptions);
 };
 
 /**
@@ -30,7 +31,7 @@ export const generateRefreshToken = (userId: string): string => {
  */
 export const verifyToken = (token: string): JwtPayload => {
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
+    const decoded = jwt.verify(token, jwtSecret()) as JwtPayload;
     return decoded;
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {
@@ -49,11 +50,11 @@ export const verifyToken = (token: string): JwtPayload => {
  * authenticate middleware requires a matching Session row, which this token has none).
  */
 export const generateMfaChallengeToken = (userId: string): string =>
-  jwt.sign({ userId, purpose: 'mfa-challenge' }, JWT_SECRET, { expiresIn: '5m' });
+  jwt.sign({ userId, purpose: 'mfa-challenge' }, jwtSecret(), { expiresIn: '5m' });
 
 export const verifyMfaChallengeToken = (token: string): string | null => {
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { userId?: string; purpose?: string };
+    const decoded = jwt.verify(token, jwtSecret()) as { userId?: string; purpose?: string };
     if (decoded.purpose !== 'mfa-challenge' || !decoded.userId) return null;
     return decoded.userId;
   } catch {
@@ -62,15 +63,10 @@ export const verifyMfaChallengeToken = (token: string): string | null => {
 };
 
 /**
- * Generate a secure random token for password reset / email verification
+ * Generate a cryptographically secure random token for password reset / email verification
  */
 export const generateSecureToken = (): string => {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let token = '';
-  for (let i = 0; i < 64; i++) {
-    token += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return token;
+  return randomBytes(48).toString('hex');
 };
 
 /**

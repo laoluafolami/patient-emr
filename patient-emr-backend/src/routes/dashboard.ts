@@ -202,7 +202,7 @@ const nurseDashboard = async (userId: string) => {
   };
 };
 
-const adminDashboard = async () => {
+const adminDashboard = async (organisationId: string) => {
   const now = new Date();
   const todayStart = startOfDay(now);
   const last24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -236,7 +236,7 @@ const adminDashboard = async () => {
       take: 8,
       include: { user: { select: { firstName: true, lastName: true, role: true } } },
     }),
-    prisma.session.count({ where: { expiresAt: { gt: now } } }),
+    prisma.session.count({ where: { expiresAt: { gt: now }, user: { organisationId } } }),
   ]);
 
   return {
@@ -270,7 +270,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
         data = await nurseDashboard(req.user!.userId);
         break;
       case 'ADMIN':
-        data = await adminDashboard();
+        data = await adminDashboard(req.user!.organisationId);
         break;
       default:
         throw new ApiError(403, 'Unsupported role.');

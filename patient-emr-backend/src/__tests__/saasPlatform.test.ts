@@ -99,6 +99,10 @@ describe('SaaS platform: public pricing, self-serve signup, clinic billing and o
 
   beforeAll(async () => {
     process.env.SIGNUP_MAX_PER_HOUR = '200';
+    // The hourly sign-up allowance is now persisted per IP; clear loopback attempts left by earlier runs.
+    await prisma.signupAttempt.deleteMany({
+      where: { OR: [{ ipAddress: { contains: '127.0.0.1' } }, { ipAddress: { contains: '::1' } }] },
+    });
     ownerToken = await makePlatformUser('PLATFORM_OWNER', 'Owner');
     supportToken = await makePlatformUser('PLATFORM_SUPPORT', 'Support');
   });

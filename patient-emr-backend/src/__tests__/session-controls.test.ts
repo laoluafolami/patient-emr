@@ -2,6 +2,7 @@ import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import app from '../app';
 import prisma from '../lib/prisma';
+import { hashOpaqueToken } from '../utils/tokenHash';
 
 const api = () => request(app);
 
@@ -120,7 +121,7 @@ describe('Session notice and session controls', () => {
 
   it('advertises the session expiry and slides it forward for an active session', async () => {
     const token = (await login()).body.data.token;
-    const row = await prisma.session.findUniqueOrThrow({ where: { token } });
+    const row = await prisma.session.findUniqueOrThrow({ where: { token: hashOpaqueToken(token) } });
 
     // Fresh session: header matches the stored expiry, no renewal yet.
     const fresh = await api().get('/api/auth/me').set('Authorization', `Bearer ${token}`);
@@ -150,7 +151,7 @@ describe('Session notice and session controls', () => {
 
   it('does not let background polls keep an idle session alive', async () => {
     const token = (await login()).body.data.token;
-    const row = await prisma.session.findUniqueOrThrow({ where: { token } });
+    const row = await prisma.session.findUniqueOrThrow({ where: { token: hashOpaqueToken(token) } });
 
     // Put the session past its halfway point with an old lastActiveAt, as an idle tab would have.
     const soon = new Date(Date.now() + 5 * 60 * 1000);
