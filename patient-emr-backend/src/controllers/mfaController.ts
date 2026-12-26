@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import QRCode from 'qrcode';
 import prisma from '../lib/prisma';
 import { ApiError } from '../middleware/errorHandler';

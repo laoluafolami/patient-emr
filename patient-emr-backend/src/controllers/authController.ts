@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { UserRole as PrismaUserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { generateToken, generateSecureToken, getTokenExpiry, generateMfaChallengeToken, verifyMfaChallengeToken } from '../utils/jwt';
@@ -53,26 +53,32 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       throw new ApiError(403, 'Your account has been suspended. Please contact your administrator.');
     }
 
-    const { maxLoginAttempts, sessionTimeout } = await loadSettings(user.organisationId);
-
     // Lockout window after too many failed attempts (admins configure maxLoginAttempts).
+    // Checked before spending CPU on bcrypt or a settings query.
     if (user.lockedUntil && user.lockedUntil > new Date()) {
       const mins = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
       throw new ApiError(429, `Too many failed login attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`);
     }
 
-    // Verify password
-    const isPasswordValid = await bcrypt.compare(password, user.password);
+    // Verify the password and load clinic settings in parallel: the settings query
+    // otherwise adds a full database round trip to every sign-in.
+    const [isPasswordValid, { maxLoginAttempts, sessionTimeout }] = await Promise.all([
+      bcrypt.compare(password, user.password),
+      loadSettings(user.organisationId),
+    ]);
+
     if (!isPasswordValid) {
       const attempts = user.failedLoginAttempts + 1;
       const lock = attempts >= maxLoginAttempts;
-      await prisma.user.update({
-        where: { id: user.id },
-        data: lock
-          ? { failedLoginAttempts: 0, lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60000) }
-          : { failedLoginAttempts: attempts },
-      });
-      await logActivity(undefined, lock ? 'ACCOUNT_LOCKED' : 'LOGIN_FAILED', 'auth', user.id, { email: user.email, attempts }, req);
+      await Promise.all([
+        prisma.user.update({
+          where: { id: user.id },
+          data: lock
+            ? { failedLoginAttempts: 0, lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60000) }
+            : { failedLoginAttempts: attempts },
+        }),
+        logActivity(undefined, lock ? 'ACCOUNT_LOCKED' : 'LOGIN_FAILED', 'auth', user.id, { email: user.email, attempts }, req),
+      ]);
       if (lock) {
         throw new ApiError(429, `Too many failed login attempts. Account locked for ${LOCKOUT_MINUTES} minutes.`);
       }
@@ -115,13 +121,15 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       if (!verified) {
         const attempts = user.failedLoginAttempts + 1;
         const lock = attempts >= maxLoginAttempts;
-        await prisma.user.update({
-          where: { id: user.id },
-          data: lock
-            ? { failedLoginAttempts: 0, lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60000) }
-            : { failedLoginAttempts: attempts },
-        });
-        await logActivity(user.id, lock ? 'ACCOUNT_LOCKED' : 'MFA_FAILED', 'auth', user.id, { email: user.email, attempts }, req);
+        await Promise.all([
+          prisma.user.update({
+            where: { id: user.id },
+            data: lock
+              ? { failedLoginAttempts: 0, lockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60000) }
+              : { failedLoginAttempts: attempts },
+          }),
+          logActivity(user.id, lock ? 'ACCOUNT_LOCKED' : 'MFA_FAILED', 'auth', user.id, { email: user.email, attempts }, req),
+        ]);
         if (lock) {
           throw new ApiError(429, `Too many failed verification attempts. Account locked for ${LOCKOUT_MINUTES} minutes.`);
         }
@@ -136,44 +144,40 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
     // The clinic's subscription state gates sign-in as well as every request: a suspended
     // clinic, a lapsed trial or an overdue payment cannot open a new session.
     const ORGANISATION_BRAND = { id: true, name: true, displayName: true, logoUrl: true, primaryColor: true, slug: true, currency: true, status: true } as const;
-    const organisation = await prisma.organisation.findUnique({
-      where: { id: user.organisationId },
-      select: {
-        ...ORGANISATION_BRAND,
-        trialEndsAt: true,
-        graceEndsAt: true,
-        isActive: true,
-        subscriptions: { orderBy: { createdAt: 'desc' }, take: 1, select: { periodEnd: true } },
-      },
-    });
+    const now = new Date();
+    const [organisation, activeSessions] = await Promise.all([
+      prisma.organisation.findUnique({
+        where: { id: user.organisationId },
+        select: {
+          ...ORGANISATION_BRAND,
+          trialEndsAt: true,
+          graceEndsAt: true,
+          isActive: true,
+          subscriptions: { orderBy: { createdAt: 'desc' }, take: 1, select: { periodEnd: true } },
+        },
+      }),
+      // Sessions are per device: a new sign-in does not kick out other active devices, so the
+      // user can review and revoke them from Security. Only the MAX_SESSIONS most recent
+      // devices are kept; expired rows are removed alongside the writes below.
+      prisma.session.findMany({
+        where: { userId: user.id, expiresAt: { gt: now } },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, createdAt: true, lastActiveAt: true, ipAddress: true, userAgent: true },
+      }),
+    ]);
+
     if (!isPlatformRole(user.role)) {
       const blocked = organisation ? organisationAccessError({ ...organisation, subscriptionEndsAt: organisation.subscriptions[0]?.periodEnd ?? null }) : 'Clinic account not found.';
       if (blocked) throw new ApiError(403, blocked, { code: 'ORG_BLOCKED' });
     }
 
-    // Sessions are per device: a new sign-in does not kick out other active devices, so the
-    // user can review and revoke them from Security. Expired rows are cleaned up here, and
-    // only the MAX_SESSIONS most recent devices are kept.
-    const now = new Date();
-    const activeSessions = await prisma.session.findMany({
-      where: { userId: user.id, expiresAt: { gt: now } },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true, createdAt: true, lastActiveAt: true, ipAddress: true, userAgent: true },
-    });
     const latest = activeSessions[0];
     const lastLogin = latest
       ? { at: latest.lastActiveAt, ipAddress: latest.ipAddress, userAgent: latest.userAgent }
       : null;
-    await prisma.session.deleteMany({ where: { userId: user.id, expiresAt: { lte: now } } });
-    const stale = activeSessions.slice(MAX_SESSIONS - 1);
-    if (stale.length > 0) {
-      await prisma.session.deleteMany({ where: { id: { in: stale.map((s) => s.id) } } });
-    }
-    if (user.failedLoginAttempts !== 0 || user.lockedUntil) {
-      await prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: 0, lockedUntil: null } });
-    }
 
-    // Create new session
+    // Create the new session and finish all bookkeeping (expired/stale session cleanup,
+    // failed-attempt reset, audit log) in one parallel round instead of six serial ones.
     const token = generateToken({
       userId: user.id,
       email: user.email,
@@ -182,19 +186,27 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
 
     // Sessions expire after the admin-configured timeout (minutes).
     const expiresAt = new Date(Date.now() + sessionTimeout * 60 * 1000);
-
-    await prisma.session.create({
-      data: {
-        userId: user.id,
-        token: hashOpaqueToken(token),
-        expiresAt,
-        ipAddress: req.ip,
-        userAgent: req.headers['user-agent'],
-      },
-    });
-
-    // Log successful login
-    await logActivity(user.id, 'LOGIN_SUCCESS', 'auth', user.id, { role: user.role, mfa: user.mfaEnabled }, req);
+    const stale = activeSessions.slice(MAX_SESSIONS - 1);
+    const writes: Promise<unknown>[] = [
+      prisma.session.create({
+        data: {
+          userId: user.id,
+          token: hashOpaqueToken(token),
+          expiresAt,
+          ipAddress: req.ip,
+          userAgent: req.headers['user-agent'],
+        },
+      }),
+      prisma.session.deleteMany({ where: { userId: user.id, expiresAt: { lte: now } } }),
+      logActivity(user.id, 'LOGIN_SUCCESS', 'auth', user.id, { role: user.role, mfa: user.mfaEnabled }, req),
+    ];
+    if (stale.length > 0) {
+      writes.push(prisma.session.deleteMany({ where: { id: { in: stale.map((s) => s.id) } } }));
+    }
+    if (user.failedLoginAttempts !== 0 || user.lockedUntil) {
+      writes.push(prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: 0, lockedUntil: null } }));
+    }
+    await Promise.all(writes);
 
     res.status(200).json({
       success: true,

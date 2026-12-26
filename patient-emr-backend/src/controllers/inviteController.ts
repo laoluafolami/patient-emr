@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { InviteStatus, UserRole as PrismaUserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { runWithTenant } from '../lib/tenant';

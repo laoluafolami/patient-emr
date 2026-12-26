@@ -1,5 +1,5 @@
 import request from 'supertest';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import app from '../app';
 import prisma from '../lib/prisma';
 import { hashOpaqueToken } from '../utils/tokenHash';
@@ -59,6 +59,30 @@ describe('Session notice and session controls', () => {
     expect(Math.abs(new Date(last.at).getTime() - Date.now())).toBeLessThan(60000);
     // The notice must not point at the session that was just created.
     expect(second.body.data.lastLogin.userAgent).not.toBe('Device-B');
+  });
+
+  it('caps active sessions at five most recent and clears expired rows during sign-in', async () => {
+    // Seed an already-expired row that the next sign-in must prune.
+    await prisma.session.create({
+      data: {
+        userId,
+        token: hashOpaqueToken(`expired-${runId}`),
+        expiresAt: new Date(Date.now() - 60_000),
+        userAgent: 'Expired-Device',
+      },
+    });
+
+    for (let i = 1; i <= 5; i++) {
+      expect((await login(`Device-${i}`)).status).toBe(200);
+    }
+    const sixth = await login('Device-6');
+    expect(sixth.status).toBe(200);
+
+    const rows = await prisma.session.findMany({ where: { userId } });
+    expect(rows).toHaveLength(5);
+    expect(rows.some((row) => row.userAgent === 'Expired-Device')).toBe(false);
+    expect(rows.some((row) => row.userAgent === 'Device-1')).toBe(false);
+    expect(rows.some((row) => row.userAgent === 'Device-6')).toBe(true);
   });
 
   it('keeps one session per device and lets the user list and revoke them', async () => {

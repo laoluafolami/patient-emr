@@ -9,7 +9,7 @@
  *   PLATFORM_OWNER_FIRST_NAME=Olaolu PLATFORM_OWNER_LAST_NAME=Afolami \
  *   node dist/scripts/bootstrapProduction.js
  */
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { OrganisationStatus, Prisma, UserRole, UserStatus } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { runUnscoped } from '../lib/tenant';

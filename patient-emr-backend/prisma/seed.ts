@@ -6,7 +6,7 @@
  */
 
 import { PrismaClient } from '@prisma/client';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { nextPatientId } from '../src/utils/patientId';
 
 const prisma = new PrismaClient();
