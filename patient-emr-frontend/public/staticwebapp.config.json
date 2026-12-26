@@ -6,6 +6,9 @@
   "globalHeaders": {
     "cache-control": "no-cache"
   },
+  "mimeTypes": {
+    ".mp4": "video/mp4"
+  },
   "routes": [
     {
       "route": "/static/*",
