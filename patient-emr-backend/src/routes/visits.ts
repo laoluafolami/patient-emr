@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import { AppointmentStatus, UserRole, VisitStatus } from '@prisma/client';
 import prisma from '../lib/prisma';

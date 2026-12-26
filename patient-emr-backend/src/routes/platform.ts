@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { BillingCycle, OrganisationStatus, Prisma, SubscriptionStatus, UserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { runUnscoped } from '../lib/tenant';

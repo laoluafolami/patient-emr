@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { BillingCycle, Plan, Prisma } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { ApiError } from '../middleware/errorHandler';

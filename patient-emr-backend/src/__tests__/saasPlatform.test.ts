@@ -1,5 +1,5 @@
 import request from 'supertest';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import app from '../app';
 import prisma from '../lib/prisma';
 import { generateTotp } from '../utils/mfa';

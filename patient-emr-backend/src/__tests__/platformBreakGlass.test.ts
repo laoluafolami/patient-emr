@@ -1,4 +1,4 @@
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import prisma from '../lib/prisma';
 import { resetPlatformOwnerMfa } from '../scripts/resetPlatformMfa';
 

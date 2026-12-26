@@ -1,6 +1,6 @@
 import request from 'supertest';
 import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import app from '../app';
 import prisma from '../lib/prisma';
 

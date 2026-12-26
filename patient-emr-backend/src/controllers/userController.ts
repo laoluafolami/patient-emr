@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import { UserRole as PrismaUserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { validateEmail, validatePassword, validateName, sanitizeString } from '../utils/validation';
