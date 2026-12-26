@@ -1,6 +1,7 @@
 import React from 'react';
 import { Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
+import { RouteTransition } from '../../components/motion';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { publicService } from '../../services/saasService';
@@ -205,7 +206,9 @@ const PlatformChrome: React.FC = () => {
         </header>
 
         <main className="px-4 sm:px-6 lg:px-8 py-6 max-w-[1400px] mx-auto">
-          <Outlet />
+          <RouteTransition routeKey={location.pathname}>
+            <Outlet />
+          </RouteTransition>
         </main>
       </div>
     </div>
@@ -223,23 +226,19 @@ export const PlatformPortal: React.FC = () => {
   }
 
   return (
-    <AnimatePresence mode="wait">
-      <motion.div key={location.pathname}>
-        <Routes location={location}>
-          <Route element={<PlatformChrome />}>
-            <Route index element={<PlatformOverview />} />
-            <Route path="clinics" element={<PlatformClinics />} />
-            <Route path="plans" element={<PlatformPlans />} />
-            <Route path="billing" element={<PlatformBilling />} />
-            <Route path="staff" element={<PlatformStaff />} />
-            <Route path="settings" element={<PlatformSettings />} />
-            <Route path="audit" element={<PlatformAudit />} />
-            <Route path="change-password" element={<ChangePasswordPage />} />
-            <Route path="security" element={<SecurityPage />} />
-          </Route>
-        </Routes>
-      </motion.div>
-    </AnimatePresence>
+    <Routes location={location}>
+      <Route element={<PlatformChrome />}>
+        <Route index element={<PlatformOverview />} />
+        <Route path="clinics" element={<PlatformClinics />} />
+        <Route path="plans" element={<PlatformPlans />} />
+        <Route path="billing" element={<PlatformBilling />} />
+        <Route path="staff" element={<PlatformStaff />} />
+        <Route path="settings" element={<PlatformSettings />} />
+        <Route path="audit" element={<PlatformAudit />} />
+        <Route path="change-password" element={<ChangePasswordPage />} />
+        <Route path="security" element={<SecurityPage />} />
+      </Route>
+    </Routes>
   );
 };
 

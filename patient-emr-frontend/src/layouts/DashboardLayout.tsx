@@ -6,6 +6,7 @@ import { useTheme } from '../context/ThemeContext';
 import { Logo } from '../components/Logo';
 import { SessionNotice, SessionExpiryModal } from '../components/SessionGuard';
 import { NotificationBell } from '../components/NotificationBell';
+import { RouteTransition } from '../components/motion';
 import { REALTIME_EVENT } from '../context/NotificationContext';
 import { messageService, appointmentService, visitService, labOrderService, organisationService } from '../services/emrService';
 import { rolePath } from '../utils/rolePaths';
@@ -553,7 +554,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const location = useLocation();
-  const reduceMotion = React.useMemo(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
 
   // Live badge counts for the sidebar (unread messages + upcoming appointments)
   const [badges, setBadges] = useState<Partial<Record<string, number>>>({});
@@ -639,21 +639,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
         <main data-scroll-root className="flex-1 overflow-y-auto">
           <div className="p-4 lg:p-6 max-w-[1600px] mx-auto">
             <SessionNotice role={role} />
-            {reduceMotion ? (
-              children
-            ) : (
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={location.pathname}
-                  initial={{ opacity: 0, y: 14 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  {children}
-                </motion.div>
-              </AnimatePresence>
-            )}
+            <RouteTransition routeKey={location.pathname}>{children}</RouteTransition>
           </div>
         </main>
       </div>
