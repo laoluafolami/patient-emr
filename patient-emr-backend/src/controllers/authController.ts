@@ -288,6 +288,10 @@ export const forgotPassword = async (req: Request, res: Response, next: NextFunc
     });
 
     if (user && user.status === 'ACTIVE') {
+      const organisation = await prisma.organisation.findUnique({
+        where: { id: user.organisationId },
+        select: { name: true, displayName: true },
+      });
       const resetToken = generateSecureToken();
       const resetTokenExpiry = getTokenExpiry(24); // 24 hours
 
@@ -301,7 +305,7 @@ export const forgotPassword = async (req: Request, res: Response, next: NextFunc
       });
 
       const resetUrl = `${publicAppUrl(req)}/reset-password?token=${resetToken}`;
-      const template = emailTemplates.passwordReset(user.firstName, resetUrl);
+      const template = emailTemplates.passwordReset(user.firstName, resetUrl, organisation);
 
       await sendEmail({
         to: user.email,
@@ -363,6 +367,11 @@ export const resetPassword = async (req: Request, res: Response, next: NextFunct
       throw new ApiError(400, 'This reset link is invalid or has expired. Please request a new one.');
     }
 
+    const organisation = await prisma.organisation.findUnique({
+      where: { id: user.organisationId },
+      select: { name: true, displayName: true },
+    });
+
     // Hash new password
     const hashedPassword = await bcrypt.hash(password, 12);
 
@@ -380,7 +389,7 @@ export const resetPassword = async (req: Request, res: Response, next: NextFunct
     await prisma.session.deleteMany({ where: { userId: user.id } });
 
     // Send confirmation email
-    const template = emailTemplates.passwordChanged(user.firstName);
+    const template = emailTemplates.passwordChanged(user.firstName, organisation);
     await sendEmail({
       to: user.email,
       subject: template.subject,

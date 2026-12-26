@@ -1,10 +1,14 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface LogoProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
   showText?: boolean;
   textColor?: string;
   className?: string;
+  /** White-label clinic name. Omit to render the MediCore EMR platform logo. */
+  name?: string;
+  logoUrl?: string | null;
+  tagline?: string;
 }
 
 const sizes = {
@@ -26,18 +30,42 @@ export const Logo: React.FC<LogoProps> = ({
   showText = true,
   textColor = 'text-neutral-900 dark:text-white',
   className = '',
+  name,
+  logoUrl,
+  tagline,
 }) => {
+  const [imageFailed, setImageFailed] = useState(false);
+  useEffect(() => setImageFailed(false), [logoUrl]);
+
+  const clinicName = name?.trim();
+  const label = clinicName || 'MediCore EMR';
+  const src = (logoUrl && !imageFailed ? logoUrl : '') || '/logo.png';
+
   return (
-    <div className={`flex items-center gap-2.5 ${className}`}>
+    <div className={`flex items-center gap-2.5 min-w-0 ${className}`} title={label}>
       <img
-        src="/logo.png"
-        alt="MediCore EMR Logo"
-        className={`${sizes[size]} object-contain rounded-xl`}
+        src={src}
+        alt={`${label} logo`}
+        onError={() => { if (src !== '/logo.png') setImageFailed(true); }}
+        className={`${sizes[size]} object-contain rounded-xl flex-shrink-0`}
       />
       {showText && (
-        <span className={`font-headline font-bold ${textSizes[size]} ${textColor}`}>
-          MediCore <span className="text-primary-500">EMR</span>
-        </span>
+        clinicName ? (
+          <span className="min-w-0">
+            <span className={`block font-headline font-bold text-sm leading-tight line-clamp-2 ${textColor}`}>
+              {clinicName}
+            </span>
+            {tagline && (
+              <span className="mt-0.5 block truncate text-[10px] font-medium text-neutral-400 dark:text-neutral-500">
+                {tagline}
+              </span>
+            )}
+          </span>
+        ) : (
+          <span className={`font-headline font-bold ${textSizes[size]} ${textColor}`}>
+            MediCore <span className="text-primary-500">EMR</span>
+          </span>
+        )
       )}
     </div>
   );

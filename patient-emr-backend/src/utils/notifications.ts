@@ -1,6 +1,6 @@
 import prisma from '../lib/prisma';
 import { emitToUser } from '../lib/realtime';
-import { sendEmail } from './email';
+import { emailBrandName, sendEmail } from './email';
 
 export type NotificationType =
   | 'APPOINTMENT_BOOKED'
@@ -101,19 +101,20 @@ export const formatWhen = (date: Date | string): string => {
 const escapeHtml = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const renderEmail = (title: string, body: string, link: string | null): string => {
+const renderEmail = (title: string, body: string, link: string | null, clinicName = 'MediCore EMR'): string => {
   const appUrl = (process.env.FRONTEND_URL || '').replace(/\/+$/, '');
   const url = link && appUrl ? `${appUrl}${link}` : '';
+  const brand = escapeHtml(clinicName);
   return `
     <div style="font-family:Segoe UI,Helvetica,Arial,sans-serif;background:#f5f7fa;padding:24px">
       <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb">
         <div style="height:6px;background:linear-gradient(90deg,#0ea5e9,#22d3ee)"></div>
         <div style="padding:24px">
-          <p style="margin:0 0 4px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#64748b">MediCore EMR</p>
+          <p style="margin:0 0 4px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#64748b">${brand}</p>
           <h2 style="margin:0 0 12px;font-size:18px;color:#0f172a">${escapeHtml(title)}</h2>
           <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155">${escapeHtml(body)}</p>
-          ${url ? `<a href="${escapeHtml(url)}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#0ea5e9;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600">Open in MediCore</a>` : ''}
-          <p style="margin:20px 0 0;font-size:12px;color:#94a3b8">This is an automated message from your clinic. Please do not reply to this email.</p>
+          ${url ? `<a href="${escapeHtml(url)}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#0ea5e9;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600">Open in ${brand}</a>` : ''}
+          <p style="margin:20px 0 0;font-size:12px;color:#94a3b8">This is an automated message from ${brand}. Please do not reply to this email.</p>
         </div>
       </div>
     </div>`;
@@ -163,16 +164,21 @@ export const createNotification = async (input: CreateNotificationInput): Promis
     if (input.email) {
       const recipient = await prisma.user.findUnique({
         where: { id: input.userId },
-        select: { email: true },
+        select: { email: true, organisationId: true },
       });
       if (recipient?.email) {
-        const text = `${input.title}\n\n${input.body}`;
+        const organisation = await prisma.organisation.findUnique({
+          where: { id: recipient.organisationId },
+          select: { name: true, displayName: true },
+        });
+        const brand = emailBrandName(organisation);
+        const text = `${input.title}\n\n${input.body}\n\n— ${brand}`;
         try {
           await emailSender({
             to: recipient.email,
             subject: input.title,
             text,
-            html: renderEmail(input.title, input.body, input.link ?? null),
+            html: renderEmail(input.title, input.body, input.link ?? null, brand),
           });
         } catch (error) {
           console.error('Notification email failed:', error);

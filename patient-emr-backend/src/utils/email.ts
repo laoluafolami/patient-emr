@@ -95,16 +95,28 @@ export const sendEmail = async (options: EmailOptions): Promise<string | null> =
 /**
  * Email templates
  */
+export interface EmailOrganisationBrand {
+  name?: string | null;
+  displayName?: string | null;
+}
+
+/** Clinic brand used in outbound email; falls back to the platform name. */
+export const emailBrandName = (organisation?: EmailOrganisationBrand | null): string =>
+  organisation?.displayName?.trim() || organisation?.name?.trim() || 'MediCore EMR';
+
 export const emailTemplates = {
-  welcomeNewUser: (firstName: string, email: string, tempPassword: string, role: string) => ({
-    subject: 'Welcome to Patient EMR System — Your Account is Ready',
+  welcomeNewUser: (firstName: string, email: string, tempPassword: string, role: string, organisation?: EmailOrganisationBrand | null) => {
+    const brand = emailBrandName(organisation);
+    const brandHtml = escapeHtml(brand);
+    return {
+    subject: `Welcome to ${brand} — Your Account is Ready`,
     html: `
       <!DOCTYPE html>
       <html>
       <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Welcome to Patient EMR</title>
+        <title>Welcome to ${brandHtml}</title>
         <style>
           body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 0; background: #F8F9FA; }
           .container { max-width: 600px; margin: 40px auto; background: white; border-radius: 16px; overflow: hidden; box-shadow: 0 8px 32px rgba(0,0,0,0.12); }
@@ -129,14 +141,14 @@ export const emailTemplates = {
       <body>
         <div class="container">
           <div class="header">
-            <h1>🏥 Patient EMR System</h1>
+            <h1>🏥 ${brandHtml}</h1>
             <p>Healthcare Management Reimagined</p>
           </div>
           <div class="body">
             <p class="greeting">Welcome, ${escapeHtml(firstName)}! 👋</p>
             <p class="text">
               Your account has been created by the system administrator. You now have access to the 
-              Patient EMR System as a <span class="role-badge">${escapeHtml(role)}</span>.
+              ${brandHtml} as a <span class="role-badge">${escapeHtml(role)}</span>.
             </p>
             <div class="credentials-box">
               <h3>🔐 Your Login Credentials</h3>
@@ -165,18 +177,22 @@ export const emailTemplates = {
             </p>
           </div>
           <div class="footer">
-            <p>© ${new Date().getFullYear()} Patient EMR System. All rights reserved.</p>
+            <p>© ${new Date().getFullYear()} ${brandHtml}. All rights reserved.</p>
             <p>This is an automated message. Please do not reply to this email.</p>
           </div>
         </div>
       </body>
       </html>
     `,
-    text: `Welcome to Patient EMR System!\n\nYour account has been created.\nEmail: ${email}\nTemporary Password: ${tempPassword}\nRole: ${role}\n\nPlease login and change your password immediately.`,
-  }),
+    text: `Welcome to ${brand}!\n\nYour account has been created.\nEmail: ${email}\nTemporary Password: ${tempPassword}\nRole: ${role}\n\nPlease login and change your password immediately.`,
+    };
+  },
 
-  passwordReset: (firstName: string, resetUrl: string) => ({
-    subject: 'Reset Your Password — Patient EMR System',
+  passwordReset: (firstName: string, resetUrl: string, organisation?: EmailOrganisationBrand | null) => {
+    const brand = emailBrandName(organisation);
+    const brandHtml = escapeHtml(brand);
+    return {
+    subject: `Reset Your Password — ${brand}`,
     html: `
       <!DOCTYPE html>
       <html>
@@ -200,7 +216,7 @@ export const emailTemplates = {
         <div class="container">
           <div class="header">
             <h1>🔐 Password Reset</h1>
-            <p>Patient EMR System</p>
+            <p>${brandHtml}</p>
           </div>
           <div class="body">
             <p class="greeting">Hi ${escapeHtml(firstName)},</p>
@@ -218,17 +234,21 @@ export const emailTemplates = {
             </p>
           </div>
           <div class="footer">
-            <p>© ${new Date().getFullYear()} Patient EMR System. All rights reserved.</p>
+            <p>© ${new Date().getFullYear()} ${brandHtml}. All rights reserved.</p>
           </div>
         </div>
       </body>
       </html>
     `,
     text: `Hi ${firstName},\n\nReset your password by visiting:\n${resetUrl}\n\nThis link expires in 24 hours.`,
-  }),
+    };
+  },
 
-  passwordChanged: (firstName: string) => ({
-    subject: 'Password Changed Successfully — Patient EMR System',
+  passwordChanged: (firstName: string, organisation?: EmailOrganisationBrand | null) => {
+    const brand = emailBrandName(organisation);
+    const brandHtml = escapeHtml(brand);
+    return {
+    subject: `Password Changed Successfully — ${brand}`,
     html: `
       <!DOCTYPE html>
       <html>
@@ -255,16 +275,20 @@ export const emailTemplates = {
             </div>
             <p class="text">If you did not make this change, please contact your administrator immediately.</p>
           </div>
-          <div class="footer"><p>© ${new Date().getFullYear()} Patient EMR System</p></div>
+          <div class="footer"><p>© ${new Date().getFullYear()} ${brandHtml}</p></div>
         </div>
       </body>
       </html>
     `,
     text: `Hi ${firstName}, your password has been changed successfully. If you didn't do this, contact your administrator.`,
-  }),
+    };
+  },
 
-  staffInvite: (firstName: string, roleLabel: string, inviteUrl: string, expiresInHours: number) => ({
-    subject: `You're invited to join Patient EMR as ${/^[aeiou]/i.test(roleLabel) ? 'an' : 'a'} ${roleLabel}`,
+  staffInvite: (firstName: string, roleLabel: string, inviteUrl: string, expiresInHours: number, organisation?: EmailOrganisationBrand | null) => {
+    const brand = emailBrandName(organisation);
+    const brandHtml = escapeHtml(brand);
+    return {
+    subject: `You're invited to join ${brand} as ${/^[aeiou]/i.test(roleLabel) ? 'an' : 'a'} ${roleLabel}`,
     html: `
       <!DOCTYPE html>
       <html>
@@ -288,7 +312,7 @@ export const emailTemplates = {
           <div class="body">
             <p class="text">Hi ${escapeHtml(firstName)},</p>
             <p class="text">
-              You've been invited to join Patient EMR as <strong>${escapeHtml(roleLabel)}</strong>.
+              You've been invited to join ${brandHtml} as <strong>${escapeHtml(roleLabel)}</strong>.
               Click the button below to choose your password and activate your account.
             </p>
             <a href="${escapeHtml(inviteUrl)}" class="cta-button">Accept Invitation →</a>
@@ -300,11 +324,12 @@ export const emailTemplates = {
               <a href="${inviteUrl}" style="color: #4A90E2; word-break: break-all;">${escapeHtml(inviteUrl)}</a>
             </p>
           </div>
-          <div class="footer"><p>© ${new Date().getFullYear()} Patient EMR System</p></div>
+          <div class="footer"><p>© ${new Date().getFullYear()} ${brandHtml}</p></div>
         </div>
       </body>
       </html>
     `,
-    text: `Hi ${firstName},\n\nYou've been invited to join Patient EMR as ${roleLabel}.\nAccept your invitation here:\n${inviteUrl}\n\nThis link works once and expires in ${expiresInHours} hours.`,
-  }),
+    text: `Hi ${firstName},\n\nYou've been invited to join ${brand} as ${roleLabel}.\nAccept your invitation here:\n${inviteUrl}\n\nThis link works once and expires in ${expiresInHours} hours.`,
+    };
+  },
 };

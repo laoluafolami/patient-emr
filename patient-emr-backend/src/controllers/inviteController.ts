@@ -5,7 +5,7 @@ import { InviteStatus, UserRole as PrismaUserRole } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { runWithTenant } from '../lib/tenant';
 import { validateEmail, validatePassword, validateName, sanitizeString } from '../utils/validation';
-import { sendEmail, emailTemplates } from '../utils/email';
+import { sendEmail, emailTemplates, EmailOrganisationBrand } from '../utils/email';
 import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
 import { assertWithinPlanLimit } from '../utils/subscription';
@@ -65,13 +65,13 @@ const serializeInvite = (invite: {
   };
 };
 
-const inviteEmailContent = (firstName: string, roleLabel: string, inviteUrl: string) =>
-  emailTemplates.staffInvite(firstName, roleLabel, inviteUrl, INVITE_TTL_HOURS);
+const inviteEmailContent = (firstName: string, roleLabel: string, inviteUrl: string, organisation?: EmailOrganisationBrand | null) =>
+  emailTemplates.staffInvite(firstName, roleLabel, inviteUrl, INVITE_TTL_HOURS, organisation);
 
 // Email delivery is best-effort: the admin always receives the link so it can be shared directly.
 // Resolves to the Ethereal preview URL when the message went to the dev test inbox, else null.
-const trySendInviteEmail = async (to: string, firstName: string, roleLabel: string, inviteUrl: string): Promise<string | null> => {
-  const template = inviteEmailContent(firstName, roleLabel, inviteUrl);
+const trySendInviteEmail = async (to: string, firstName: string, roleLabel: string, inviteUrl: string, organisation?: EmailOrganisationBrand | null): Promise<string | null> => {
+  const template = inviteEmailContent(firstName, roleLabel, inviteUrl, organisation);
   try {
     return await sendEmail({ to, subject: template.subject, html: template.html, text: template.text });
   } catch (err) {
@@ -84,12 +84,12 @@ const trySendInviteEmail = async (to: string, firstName: string, roleLabel: stri
  * In local development the email lands in the Ethereal test inbox, so wait for it and hand
  * the admin a preview link. Real SMTP delivery stays off the request path.
  */
-const deliverInviteEmail = async (to: string, firstName: string, roleLabel: string, inviteUrl: string): Promise<string | null> => {
+const deliverInviteEmail = async (to: string, firstName: string, roleLabel: string, inviteUrl: string, organisation?: EmailOrganisationBrand | null): Promise<string | null> => {
   const usesTestInbox = process.env.NODE_ENV !== 'production' && !process.env.SMTP_HOST;
   if (process.env.NODE_ENV === 'development' && usesTestInbox) {
-    return trySendInviteEmail(to, firstName, roleLabel, inviteUrl);
+    return trySendInviteEmail(to, firstName, roleLabel, inviteUrl, organisation);
   }
-  void trySendInviteEmail(to, firstName, roleLabel, inviteUrl);
+  void trySendInviteEmail(to, firstName, roleLabel, inviteUrl, organisation);
   return null;
 };
 
@@ -156,7 +156,11 @@ export const createInvite = async (req: Request, res: Response, next: NextFuncti
     });
 
     const inviteUrl = inviteUrlFor(req, token);
-    const emailPreviewUrl = await deliverInviteEmail(invite.email, invite.firstName, ROLE_LABELS[invite.role as InvitableRole], inviteUrl);
+    const organisation = await prisma.organisation.findUnique({
+      where: { id: req.user!.organisationId },
+      select: { name: true, displayName: true },
+    });
+    const emailPreviewUrl = await deliverInviteEmail(invite.email, invite.firstName, ROLE_LABELS[invite.role as InvitableRole], inviteUrl, organisation);
 
     await logActivity(
       req.user?.userId,
@@ -255,7 +259,11 @@ export const resendInvite = async (req: Request, res: Response, next: NextFuncti
     });
 
     const inviteUrl = inviteUrlFor(req, token);
-    const emailPreviewUrl = await deliverInviteEmail(invite.email, invite.firstName, ROLE_LABELS[invite.role as InvitableRole], inviteUrl);
+    const organisation = await prisma.organisation.findUnique({
+      where: { id: req.user!.organisationId },
+      select: { name: true, displayName: true },
+    });
+    const emailPreviewUrl = await deliverInviteEmail(invite.email, invite.firstName, ROLE_LABELS[invite.role as InvitableRole], inviteUrl, organisation);
 
     await logActivity(req.user?.userId, 'INVITE_RESENT', 'invites', invite.id, { invitedEmail: invite.email }, req);
 

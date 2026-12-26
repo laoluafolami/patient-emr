@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { getClinicBrandName } from '../../utils/clinicBrand';
 import { StatCard } from '../../components/dashboard/StatCard';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
 import { AnimatedNumber, ErrorPanel, MotionCard, PageLoader, Reveal, motion, staggerContainer } from '../../components/motion';
@@ -81,7 +82,7 @@ export const PatientDashboard: React.FC = () => {
           transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
         />
         <div className="relative">
-          <p className="text-blue-100 text-sm font-medium mb-1">{greeting} 👋</p>
+          <p className="text-blue-100 text-sm font-medium mb-1">{greeting} · {getClinicBrandName(user?.organisation)} 👋</p>
           <h1 className="text-2xl font-bold font-headline mb-1">{user?.firstName} {user?.lastName}</h1>
           <p className="text-blue-100 text-sm">Here's your health overview for today.</p>
         </div>

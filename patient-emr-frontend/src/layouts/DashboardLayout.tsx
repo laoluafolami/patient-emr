@@ -8,8 +8,9 @@ import { SessionNotice, SessionExpiryModal } from '../components/SessionGuard';
 import { NotificationBell } from '../components/NotificationBell';
 import { RouteTransition } from '../components/motion';
 import { REALTIME_EVENT } from '../context/NotificationContext';
-import { messageService, appointmentService, visitService, labOrderService, organisationService } from '../services/emrService';
+import { messageService, appointmentService, visitService, labOrderService } from '../services/emrService';
 import { rolePath } from '../utils/rolePaths';
+import { getClinicBrandName, getClinicLogoUrl } from '../utils/clinicBrand';
 
 /* ─────────────────────────────────────────────────────────────
    NAV ITEM TYPES
@@ -126,8 +127,10 @@ const Sidebar: React.FC<{
   navItems: NavItem[];
   role: DashboardLayoutProps['role'];
   user: any;
+  clinicName: string;
+  clinicLogoUrl: string;
   onLogout: () => void;
-}> = ({ isOpen, isCollapsed, onClose, onToggleCollapse, navItems, role, user, onLogout }) => {
+}> = ({ isOpen, isCollapsed, onClose, onToggleCollapse, navItems, role, user, clinicName, clinicLogoUrl, onLogout }) => {
   const config = roleConfig[role];
   const location = useLocation();
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches);
@@ -181,12 +184,12 @@ const Sidebar: React.FC<{
         <div className={`flex items-center h-16 px-4 border-b border-neutral-100 dark:border-neutral-800 flex-shrink-0 ${isCollapsed ? 'justify-center' : 'justify-between'}`}>
           {!isCollapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
-              <Logo size="sm" showText={true} />
+              <Logo size="sm" showText={true} name={clinicName} logoUrl={clinicLogoUrl} tagline="Powered by MediCore EMR" />
             </div>
           )}
 
           {isCollapsed && (
-            <img src="/logo.png" alt="MediCore" className="w-12 h-12 rounded-xl object-contain" />
+            <Logo size="sm" showText={false} name={clinicName} logoUrl={clinicLogoUrl} />
           )}
 
           {/* Collapse toggle — desktop only */}
@@ -349,26 +352,19 @@ const TopBar: React.FC<{
   isCollapsed: boolean;
   role: DashboardLayoutProps['role'];
   user: any;
+  clinicName: string;
   pageTitle?: string;
   onLogout: () => void;
   navItems: NavItem[];
-}> = ({ onMenuClick, isCollapsed, role, user, pageTitle, onLogout, navItems }) => {
+}> = ({ onMenuClick, isCollapsed, role, user, clinicName, pageTitle, onLogout, navItems }) => {
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const config = roleConfig[role];
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [orgName, setOrgName] = useState('MediCore');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const userMenuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    let cancelled = false;
-    organisationService.get()
-      .then((org) => { if (!cancelled && org?.name) setOrgName(org.name); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -398,10 +394,10 @@ const TopBar: React.FC<{
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
           </button>
           {pageTitle && (
-            <div className="hidden sm:flex items-center gap-2">
-              <span className="text-neutral-400 dark:text-neutral-600 text-sm">{orgName}</span>
-              <svg className="w-3 h-3 text-neutral-300 dark:text-neutral-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-              <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">{pageTitle}</span>
+            <div className="hidden sm:flex items-center gap-2 min-w-0">
+              <span className="truncate max-w-[10rem] lg:max-w-[16rem] text-neutral-500 dark:text-neutral-400 text-sm font-medium" title={clinicName}>{clinicName}</span>
+              <svg className="w-3 h-3 flex-shrink-0 text-neutral-300 dark:text-neutral-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
+              <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-200 truncate">{pageTitle}</span>
             </div>
           )}
         </div>
@@ -608,6 +604,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
   const currentNav = navItems.find(
     (item) => location.pathname === item.path || location.pathname.startsWith(item.path + '/')
   );
+  const clinicName = getClinicBrandName(user?.organisation);
+  const clinicLogoUrl = getClinicLogoUrl(user?.organisation);
+
+  useEffect(() => {
+    document.title = currentNav?.label ? `${currentNav.label} · ${clinicName}` : clinicName;
+  }, [currentNav?.label, clinicName]);
 
   const handleLogout = async () => {
     await logout();
@@ -624,6 +626,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
         navItems={liveNavItems}
         role={role}
         user={user}
+        clinicName={clinicName}
+        clinicLogoUrl={clinicLogoUrl}
         onLogout={handleLogout}
       />
       <div className={`flex flex-col flex-1 min-w-0 transition-all duration-300 ${sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-64'}`}>
@@ -632,6 +636,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, navI
           isCollapsed={sidebarCollapsed}
           role={role}
           user={user}
+          clinicName={clinicName}
           pageTitle={currentNav?.label}
           onLogout={handleLogout}
           navItems={liveNavItems}

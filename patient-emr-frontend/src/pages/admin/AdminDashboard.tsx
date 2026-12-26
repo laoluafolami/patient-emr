@@ -16,6 +16,7 @@ import {
 } from '../../services/emrService';
 import { SectionHeader } from '../../components/dashboard/SectionHeader';
 import { EmptyState } from '../../components/dashboard/EmptyState';
+import { getClinicBrandName } from '../../utils/clinicBrand';
 import { useToast, ToastContainer } from '../../components/Toast';
 import {
   AmbientOrbs,
@@ -202,7 +203,7 @@ export const AdminDashboard: React.FC = () => {
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-orange-500 to-amber-400 p-6 text-white shadow-elevation-3">
         <AmbientOrbs />
         <div className="relative">
-          <p className="text-orange-100 text-sm font-medium mb-1">System Administrator ⚙️</p>
+          <p className="text-orange-100 text-sm font-medium mb-1">{getClinicBrandName(user?.organisation)} · System Administrator ⚙️</p>
           <h1 className="text-2xl font-bold font-headline mb-1">{user?.firstName} {user?.lastName}</h1>
           <p className="text-orange-100 text-sm">
             {stats
