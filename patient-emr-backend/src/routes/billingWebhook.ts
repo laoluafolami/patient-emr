@@ -5,6 +5,7 @@ import { ApiError } from '../middleware/errorHandler';
 import { logActivity } from '../middleware/activityLogger';
 import { recordPayment } from './billing';
 import { handlePlatformWebhook } from '../utils/platformWebhook';
+import { businessOutcome } from '../observability/middleware';
 
 /**
  * Paystack webhook. Mounted before the authenticated billing router.
@@ -15,7 +16,7 @@ import { handlePlatformWebhook } from '../utils/platformWebhook';
  */
 const router = Router();
 
-router.post('/webhook', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/webhook', businessOutcome('paystack_webhook', { onlyServerErrors: true }), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const secret = process.env.PAYSTACK_SECRET_KEY;
     if (!secret) throw new ApiError(503, 'Paystack is not configured on this server.');

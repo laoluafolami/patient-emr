@@ -11,6 +11,7 @@ import { planPrice } from '../utils/platformBilling';
 import { sendEmail, escapeHtml } from '../utils/email';
 import { hashOpaqueToken } from '../utils/tokenHash';
 import { loadSettings } from '../utils/settings';
+import { businessOutcome } from '../observability/middleware';
 
 /**
  * Public, unauthenticated endpoints: pricing, branding for the sign-in page, and self-serve
@@ -122,7 +123,7 @@ const slugify = (input: string): string =>
     .slice(0, 30)
     .replace(/-+$/g, '');
 
-router.post('/signup', signupLimiter, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/signup', signupLimiter, businessOutcome('signup'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const b = req.body ?? {};
 

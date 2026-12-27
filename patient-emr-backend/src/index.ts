@@ -4,11 +4,14 @@ dotenv.config();
 import app from './app';
 import { startSubscriptionRenewals } from './utils/subscriptionRenewal';
 import { validateStartupEnv } from './utils/startupConfig';
+import { initApplicationInsights } from './observability/appInsights';
+import { startObservabilityMonitor } from './observability/monitor';
 
 const PORT = process.env.PORT || 3001;
 
 // Refuse to boot in production with missing JWT_SECRET / FRONTEND_URL / DATABASE_URL.
 validateStartupEnv();
+initApplicationInsights();
 
 // ============================================================================
 // SERVER STARTUP
@@ -30,4 +33,6 @@ app.listen(PORT, () => {
 
   // Card renewals, grace-period suspensions and cancellations for platform subscriptions.
   startSubscriptionRenewals();
+  // Database health, runtime probes and alert notification dispatch.
+  startObservabilityMonitor();
 });

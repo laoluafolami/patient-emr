@@ -36,10 +36,12 @@ import fhirRoutes from './routes/fhir';
 import publicRoutes from './routes/public';
 import subscriptionRoutes from './routes/subscription';
 import platformRoutes from './routes/platform';
+import observabilityRoutes from './routes/observability';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
 import { metricsMiddleware } from './middleware/metrics';
+import { observabilityMiddleware } from './observability/middleware';
 import { publicAppUrl } from './utils/appUrl';
 
 // Initialize Express app
@@ -74,13 +76,21 @@ const corsOptions = {
   optionsSuccessStatus: 200,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Background', 'X-App-Origin'],
-  exposedHeaders: ['X-Session-Expires-At', 'X-Session-Timeout'],
+  exposedHeaders: ['X-Session-Expires-At', 'X-Session-Timeout', 'X-Request-Id'],
 };
 app.use(cors(corsOptions));
 
-// Request logging
-const morganFormat = process.env.NODE_ENV === 'production' ? 'combined' : 'dev';
+// Correlation IDs, rolling request metrics and business outcome metrics.
+app.use(observabilityMiddleware);
+
+// Liveness/readiness probes, Prometheus scrape endpoint, request logging
+morgan.token('requestId', (req) => (req as Request & { requestId?: string }).requestId || '-');
+const morganFormat =
+  process.env.NODE_ENV === 'production'
+    ? ':remote-addr - :remote-user [:date[clf]] ":method :url HTTP/:http-version" :status :res[content-length] ":referrer" ":user-agent" rid=:requestId latency=:response-time'
+    : 'dev';
 app.use(morgan(morganFormat));
+app.use(observabilityRoutes);
 
 // Body parsing
 app.use(express.json({
