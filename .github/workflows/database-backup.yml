@@ -1,0 +1,110 @@
+name: Database backup
+
+# Runs daily at 02:15 UTC (03:15 Nigeria time). Only scheduled/manual runs can access
+# secrets; pull requests never invoke this workflow.
+on:
+  schedule:
+    - cron: '15 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+env:
+  AZURE_RESOURCE_GROUP: medicore-prod
+  AZURE_WEBAPP_NAME: medicore-emr-api
+  AZURE_POSTGRES_SERVER: medicore-pg
+  AZURE_STORAGE_ACCOUNT: medicoreemrbackups
+  AZURE_STORAGE_CONTAINER: database-backups
+  BACKUP_PREFIX: daily
+  BACKUP_METADATA_FILE: ${{ runner.temp }}/medicore-backup-metadata.json
+
+jobs:
+  backup:
+    name: Dump database to Azure Blob Storage
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Sign in to Azure
+        env:
+          AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${AZURE_CREDENTIALS:-}" ]; then
+            echo "AZURE_CREDENTIALS secret is not configured." >&2
+            exit 1
+          fi
+          CLIENT_ID=$(jq -r '.clientId' <<<"$AZURE_CREDENTIALS")
+          CLIENT_SECRET=$(jq -r '.clientSecret' <<<"$AZURE_CREDENTIALS")
+          TENANT_ID=$(jq -r '.tenantId' <<<"$AZURE_CREDENTIALS")
+          SUBSCRIPTION_ID=$(jq -r '.subscriptionId' <<<"$AZURE_CREDENTIALS")
+          echo "::add-mask::$CLIENT_SECRET"
+          az login --service-principal --username "$CLIENT_ID" --password "$CLIENT_SECRET" --tenant "$TENANT_ID" --only-show-errors >/dev/null
+          az account set --subscription "$SUBSCRIPTION_ID"
+
+      - name: Install PostgreSQL client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+
+      - name: Open temporary PostgreSQL firewall rule for this runner
+        run: |
+          set -euo pipefail
+          RUNNER_IP=$(curl -fsS https://api.ipify.org)
+          RULE_NAME="github-backup-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "RUNNER_IP=$RUNNER_IP" >> "$GITHUB_ENV"
+          echo "RULE_NAME=$RULE_NAME" >> "$GITHUB_ENV"
+          echo "Opening temporary firewall rule ${RULE_NAME} for ${RUNNER_IP}"
+          az postgres flexible-server firewall-rule create \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --server-name "$AZURE_POSTGRES_SERVER" \
+            --name "$RULE_NAME" \
+            --start-ip-address "$RUNNER_IP" \
+            --end-ip-address "$RUNNER_IP" \
+            --only-show-errors -o none
+
+      - name: Run backup, upload, and record heartbeat
+        run: |
+          set -euo pipefail
+          DATABASE_URL=$(az webapp config appsettings list \
+            --name "$AZURE_WEBAPP_NAME" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --query "[?name=='DATABASE_URL'].value | [0]" \
+            -o tsv --only-show-errors)
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL is missing from App Service settings." >&2
+            exit 1
+          fi
+          echo "::add-mask::$DATABASE_URL"
+          export DATABASE_URL
+          bash scripts/backup-database.sh
+
+      - name: Send Telegram backup notification
+        if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          bash scripts/notify-telegram.sh
+
+      - name: Remove temporary PostgreSQL firewall rule
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -n "${RULE_NAME:-}" ]; then
+            echo "Removing temporary firewall rule ${RULE_NAME}"
+            az postgres flexible-server firewall-rule delete \
+              --resource-group "$AZURE_RESOURCE_GROUP" \
+              --server-name "$AZURE_POSTGRES_SERVER" \
+              --name "$RULE_NAME" \
+              --yes --only-show-errors -o none || echo "Warning: firewall rule cleanup failed; remove ${RULE_NAME} manually."
+          fi

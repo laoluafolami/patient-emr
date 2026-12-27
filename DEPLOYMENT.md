@@ -309,13 +309,16 @@ The workflow `.github/workflows/database-backup.yml` runs **every day at 02:15 U
 
 1. Signs in to Azure with the GitHub secret `AZURE_CREDENTIALS` (service principal `medicore-backup-github`, least-privilege custom role `MediCore Backup Workflow Operator` in `medicore-prod`, plus `Storage Blob Data Contributor` on the backup storage account only).
 2. Reads `DATABASE_URL` from the `medicore-emr-api` App Service settings.
-3. Opens a firewall rule on `medicore-pg` for the runner's public IP only, and always removes it in a final `if: always()` step.
+3. Opens a firewall rule on `medicore-pg` for the runner's public IP only; the rule is always removed in a final `if: always()` cleanup step.
 4. Runs `scripts/backup-database.sh`: `pg_dump --format=custom --no-owner --no-privileges`, computes SHA-256, uploads the dump and `<dump>.sha256` to the **private** container `database-backups` under `daily/`, then inserts a `SUCCESS` row in `backup_runs`.
-5. The platform-owner **System Health** page reads the latest `SUCCESS` row in `backup_runs`; if the newest success is older than 26 hours, the backup card turns **Stale** and opens a `backup_stale` alert.
+5. Sends a Telegram message with the finish time, duration window, backup size, file name, SHA-256, storage note and workflow link (or a failure warning with the run log link). A failed backup script also records a `FAILED` metadata entry for the message.
+6. The platform-owner **System Health** page reads the latest `SUCCESS` row in `backup_runs`; if the newest success is older than 26 hours, the backup card turns **Stale** and opens a `backup_stale` alert.
 
 Storage: account `medicoreemrbackups` (Central US, Standard LRS, HTTPS-only, TLS 1.2, public blob access disabled). A lifecycle rule deletes `daily/` blobs after **30 days** (the matching `.sha256` files too). The signed-in Azure user and the backup service principal can read/write blobs; nobody else has access.
 
 **Manual run:** GitHub → Actions → **Database backup** → **Run workflow** → select `main`. It finishes in a few minutes; check the run log for `Backup complete` and the System Health backup card for a fresh heartbeat.
+
+**Telegram notifications (optional):** in Telegram, message `@BotFather` → `/newbot` and copy the bot token. Send your new bot any message (for example `/start`), then get your numeric chat ID from `https://api.telegram.org/bot<TOKEN>/getUpdates` (look for `message.chat.id`; use a group chat ID if you want a team channel, or the bot's latest message chat for a direct message). Add two GitHub repository secrets under **Settings → Secrets and variables → Actions**: `TELEGRAM_BOT_TOKEN` (the bot token) and `TELEGRAM_CHAT_ID` (the numeric chat ID). The workflow will send a success or failure notification after every scheduled or manual run; if either secret is missing it logs `Telegram notification skipped` and the backup still runs normally. Never paste the bot token into a workflow file, commit or chat message.
 
 **Limits:** this workflow backs up the **database only**. Uploaded lab-result files on App Service `/home/medicore/uploads` are not part of the dump — copy that folder periodically (for example with Kudu/ZIP or `az webapp deployment source`) until a file-backup job is added. Azure's own 7-day built-in point-in-time backups remain the first line of defence.
 
