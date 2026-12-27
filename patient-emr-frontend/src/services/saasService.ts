@@ -29,6 +29,84 @@ export interface ClinicBranding {
   primaryColor: string;
 }
 
+export type ObservabilityRange = '1h' | '6h' | '24h';
+
+export interface ObservabilityWindow {
+  requests: number;
+  errors: number;
+  clientErrors: number;
+  errorRate: number;
+  avgMs: number;
+  p95Ms: number;
+  maxMs: number;
+}
+
+export interface BusinessWindow {
+  ok: number;
+  fail: number;
+  failRate: number;
+  avgMs: number;
+  lastFailureAt: string | null;
+  lastFailureCode: string | null;
+}
+
+export type ObservabilityBusinessArea =
+  | 'signup' | 'login' | 'patient_registration' | 'lab_upload'
+  | 'paystack_webhook' | 'email' | 'background_job' | 'backup';
+
+export interface ObservabilityAlert {
+  id: string;
+  title: string;
+  severity: 'critical' | 'warning' | 'info';
+  area: 'database' | 'api' | 'runtime' | 'clinic_flow' | 'billing' | 'comms' | 'backup';
+  message: string;
+  value: string;
+  threshold: string;
+  suggestedAction: string;
+  actionLabel: string;
+}
+
+export interface ObservabilityAlertHistoryEntry {
+  id: string; ruleId: string; title: string; severity: 'critical' | 'warning' | 'info';
+  status: 'alert' | 'reminder' | 'resolved' | 'test'; at: string; channels: string[];
+}
+
+export interface ObservabilityPayload {
+  generatedAt: string;
+  snapshot: {
+    generatedAt: string;
+    range: ObservabilityRange;
+    series: Array<{ time: string; requests: number; errors: number; clientErrors: number; avgMs: number; p95Ms: number; failures: number }>;
+    summary: { last5m: ObservabilityWindow; last1h: ObservabilityWindow; last24h: ObservabilityWindow };
+    requestsSinceStart: { total: number; errors: number; clientErrors: number; avgMs: number };
+    business: Record<ObservabilityBusinessArea, { last15m: BusinessWindow; last1h: BusinessWindow }>;
+    routes: Array<{ method: string; route: string; count: number; errors: number; avgMs: number; maxMs: number; lastAt: string }>;
+    system: {
+      startedAt: string; uptimeSeconds: number; nodeVersion: string; environment: string; platform: string; cpus: number;
+      memory: {
+        rssMb: number; heapUsedMb: number; heapTotalMb: number; heapLimitMb: number;
+        systemTotalMb: number; systemUsedPct: number; heapUsedPct: number;
+      };
+      eventLoopLagMs: number;
+    };
+    lifetime: { businessEvents: number; businessFailures: number };
+  };
+  database: { ok: boolean; latencyMs: number; checkedAt: string; errorCode?: string };
+  backup: { configured: boolean; lastSuccessAt: string | null; ageHours: number | null; maxAgeHours: number; stale: boolean };
+  alerts: ObservabilityAlert[];
+  alertHistory: ObservabilityAlertHistoryEntry[];
+  connectors: {
+    appInsights: boolean; metricsToken: boolean; alertEmail: boolean; alertWebhook: boolean;
+    alertWebhookSecret: boolean; backupHeartbeat: boolean; cooldownMinutes: number; azureMonitorUrl: string | null;
+  };
+}
+
+export interface TestAlertResult {
+  webhook: 'sent' | 'skipped' | 'failed';
+  email: 'sent' | 'skipped' | 'failed';
+  detail?: string;
+}
+
 export interface SignupPayload {
   clinicName: string;
   adminFirstName: string;
@@ -130,6 +208,10 @@ export const subscriptionService = {
 
 export const platformService = {
   overview: () => unwrap<any>(apiClient.get('/platform/overview')),
+  observability: (range: ObservabilityRange = '1h') =>
+    unwrap<ObservabilityPayload>(apiClient.get('/platform/observability', { params: { range } })),
+  testAlert: (recipient?: string) =>
+    unwrap<TestAlertResult>(apiClient.post('/platform/observability/test-alert', recipient ? { recipient } : {})),
   clinics: (params?: Record<string, string | number>) =>
     unwrap<{ rows: any[]; pagination: { page: number; limit: number; total: number; pages: number } }>(apiClient.get('/platform/clinics', { params })),
   clinic: (id: string) => unwrap<any>(apiClient.get(`/platform/clinics/${id}`)),

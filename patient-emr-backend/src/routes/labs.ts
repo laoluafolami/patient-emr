@@ -6,6 +6,7 @@ import { ApiError } from '../middleware/errorHandler';
 import { resolvePatientUser, requireDoctorProfile, parseOptionalDate, requireString } from '../utils/clinical';
 import { assertPatientAccess, carePatientProfileIds } from '../utils/access';
 import { requireFeature } from '../utils/subscription';
+import { businessOutcome } from '../observability/middleware';
 
 const router = Router();
 router.use(authenticate);
@@ -60,7 +61,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 });
 
 // POST /api/labs — staff upload a lab result
-router.post('/', medicalStaff, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/', medicalStaff, businessOutcome('lab_upload'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { patientId, testName, results, notes, fileUrl } = req.body;
     const patient = await resolvePatientUser(String(patientId || ''));

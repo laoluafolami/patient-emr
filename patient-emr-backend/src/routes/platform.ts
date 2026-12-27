@@ -24,6 +24,8 @@ import {
   parseIntent,
   planPrice,
 } from '../utils/platformBilling';
+import { collectObservability } from '../observability/monitor';
+import { sendTestNotification } from '../observability/alerts';
 
 /**
  * Platform owner console API. Every handler runs inside runUnscoped(), and every query
@@ -775,6 +777,35 @@ router.post(
     ok(res, {
       message: `Two-factor authentication was reset for ${target.firstName} ${target.lastName}. All their sessions were signed out, and they can set up a new authenticator after signing in.`,
     });
+  })
+);
+
+// ---------------------------------------------------------------- observability / system health
+
+router.get(
+  '/observability',
+  unscoped(async (req, res) => {
+    ok(res, await collectObservability(req.query.range));
+  })
+);
+
+router.post(
+  '/observability/test-alert',
+  ownerOnly,
+  unscoped(async (req, res) => {
+    const rawRecipient = req.body?.recipient;
+    let recipient: string | null = null;
+    if (rawRecipient !== undefined && rawRecipient !== null && String(rawRecipient).trim() !== '') {
+      recipient = String(rawRecipient).trim().toLowerCase();
+      if (!validateEmail(recipient)) throw new ApiError(400, 'Enter a valid email address for the test alert.');
+    }
+    const result = await sendTestNotification(recipient);
+    await logPlatformAudit(req, 'PLATFORM_OBSERVABILITY_TEST_ALERT', 'platform_setting', null, {
+      webhook: result.webhook,
+      email: result.email,
+      recipientProvided: Boolean(recipient),
+    });
+    ok(res, result);
   })
 );
 

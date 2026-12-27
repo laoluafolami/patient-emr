@@ -17,6 +17,7 @@ import {
 import { listSessions, revokeSession, revokeOtherSessions } from '../controllers/sessionController';
 import { authenticate } from '../middleware/auth';
 import { rateLimit } from '../middleware/rateLimit';
+import { businessOutcome } from '../observability/middleware';
 
 const router = Router();
 
@@ -73,7 +74,7 @@ const mfaLimiter = rateLimit({
 });
 
 // Public routes
-router.post('/login', loginLimiter, loginAccountLimiter, login);
+router.post('/login', loginLimiter, loginAccountLimiter, businessOutcome('login'), login);
 router.post('/forgot-password', forgotPasswordLimiter, forgotPasswordAccountLimiter, forgotPassword);
 router.post('/reset-password', resetPasswordLimiter, resetPassword);
 

@@ -4,6 +4,7 @@ import { runUnscoped } from '../lib/tenant';
 import { loadPlatformSettings } from './subscription';
 import { applySubscriptionPayment, markOrganisationPastDue, newReceiptNumber } from './platformBilling';
 import { sendEmail } from './email';
+import { recordBusinessEvent } from '../observability/store';
 
 /**
  * Periodic billing housekeeping for platform subscriptions, run inside the API process:
@@ -165,11 +166,17 @@ export const runSubscriptionRenewals = async (now: Date = new Date()): Promise<{
 /** Start the in-process renewal sweep. Returns a stop function. */
 export const startSubscriptionRenewals = (intervalMs = 10 * 60 * 1000): (() => void) => {
   const tick = () => {
+    const started = process.hrtime.bigint();
     runSubscriptionRenewals()
       .then((summary) => {
+        recordBusinessEvent('background_job', true, { durationMs: Number(process.hrtime.bigint() - started) / 1_000_000 });
         if (summary.renewed || summary.pastDue || summary.cancelled || summary.suspended) console.log('Subscription renewals:', summary);
       })
-      .catch((error) => console.error('Subscription renewal sweep failed:', error?.message));
+      .catch((error) => {
+        const code = String(error?.code || 'renewal_failed').replace(/[^A-Za-z0-9_]/g, '').slice(0, 32);
+        recordBusinessEvent('background_job', false, { durationMs: Number(process.hrtime.bigint() - started) / 1_000_000, code: `renewal_${code}` });
+        console.error('Subscription renewal sweep failed:', error?.message);
+      });
   };
   const first = setTimeout(tick, 20_000);
   const timer = setInterval(tick, intervalMs);

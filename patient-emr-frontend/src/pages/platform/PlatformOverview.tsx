@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { platformService, formatMoney, formatDate, formatDateTime, apiErrorMessage, Currency } from '../../services/saasService';
+import { platformService, formatMoney, formatDate, formatDateTime, apiErrorMessage, Currency, ObservabilityPayload } from '../../services/saasService';
 import { AreaChart, CountUp, Donut, ErrorNote, GlassCard, Skeleton, Stagger, StatusPill } from '../../components/platform/ui';
 
 const PLAN_COLORS: Record<string, string> = { STARTER: '#38bdf8', GROWTH: '#a3e635', PRO: '#f59e0b', ENTERPRISE: '#a855f7', PLATFORM: '#64748b' };
@@ -28,6 +28,18 @@ export const PlatformOverview: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [currency, setCurrency] = useState<Currency>('NGN');
+  const [health, setHealth] = useState<ObservabilityPayload | null>(null);
+  const [healthFailed, setHealthFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchHealth = () => platformService.observability('1h')
+      .then((d) => { if (!cancelled) { setHealth(d); setHealthFailed(false); } })
+      .catch(() => { if (!cancelled) setHealthFailed(true); });
+    void fetchHealth();
+    const id = window.setInterval(() => { void fetchHealth(); }, 60_000);
+    return () => { cancelled = true; window.clearInterval(id); };
+  }, []);
 
   const load = useCallback(() => {
     setLoading(true); setError(null);
@@ -94,6 +106,58 @@ export const PlatformOverview: React.FC = () => {
           </button>
         </div>
       </motion.div>
+
+      {/* System health summary strip */}
+      {(() => {
+        const state = !health ? (healthFailed ? 'critical' : 'pending') : (!health.database.ok || health.alerts.some((a) => a.severity === 'critical')) ? 'critical' : (health.alerts.length > 0 || health.backup.stale) ? 'degraded' : 'operational';
+        const tone = state === 'operational' ? '#10b981' : state === 'degraded' ? '#f59e0b' : state === 'critical' ? '#f43f5e' : '#94a3b8';
+        const label = !health ? (healthFailed ? 'Health data unavailable' : 'Checking system health…') : state === 'operational' ? 'All systems operational' : state === 'degraded' ? 'System degraded — attention recommended' : 'Critical incident — action needed';
+        const s1h = health?.snapshot.summary.last1h;
+        const chip = (title: string, value: string, sub: string, dot = '#84cc16') => (
+          <div className="flex min-w-0 items-center gap-2.5 rounded-xl border border-slate-200/70 dark:border-white/10 bg-white/60 dark:bg-white/[0.03] px-3 py-2">
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: dot }} />
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{title}</p>
+              <p className="truncate text-sm font-black tabular-nums text-slate-900 dark:text-white">{value} <span className="text-[11px] font-medium text-slate-500">{sub}</span></p>
+            </div>
+          </div>
+        );
+        return (
+          <motion.button
+            type="button"
+            variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }}
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.995 }}
+            onClick={() => navigate('/platform/system-health')}
+            className="group relative w-full overflow-hidden rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/70 dark:bg-slate-900/60 p-4 text-left shadow-sm backdrop-blur-xl transition hover:shadow-lg sm:p-5"
+          >
+            <motion.span className="pointer-events-none absolute -left-16 -top-16 h-48 w-48 rounded-full blur-3xl" style={{ background: tone }} animate={{ opacity: [0.12, 0.28, 0.12] }} transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }} />
+            <div className="relative flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="relative flex h-3 w-3">
+                  {state !== 'pending' && <span className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-70" style={{ background: tone }} />}
+                  <span className="relative inline-flex h-3 w-3 rounded-full" style={{ background: tone }} />
+                </span>
+                <div>
+                  <p className="text-sm font-black text-slate-900 dark:text-white sm:text-base">{label}</p>
+                  <p className="text-[11px] text-slate-500">{healthFailed ? 'Open the dashboard to retry' : health ? `Live · checked ${formatDateTime(health.generatedAt)}` : 'Fetching the latest health snapshot'}</p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 dark:bg-lime-400 px-3.5 py-1.5 text-xs font-bold text-white dark:text-slate-950 transition group-hover:gap-2.5">
+                Open system health <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} d="M5 12h14m0 0l-6-6m6 6l-6 6" /></svg>
+              </span>
+            </div>
+            {health && s1h && (
+              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="relative mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                {chip('API · last hour', `${s1h.errorRate.toFixed(1)}%`, `5xx · ${s1h.requests.toLocaleString()} requests`, s1h.errors > 0 ? '#f59e0b' : '#10b981')}
+                {chip('Database', health.database.ok ? `${Math.round(health.database.latencyMs)} ms` : 'Down', health.database.ok ? 'readiness probe' : (health.database.errorCode ?? 'unreachable'), health.database.ok ? '#10b981' : '#f43f5e')}
+                {chip('Active alerts', String(health.alerts.length), health.alerts.length ? 'firing now' : 'all clear', health.alerts.length ? '#f59e0b' : '#10b981')}
+                {chip('Journey failures · 1h', String(Object.values(health.snapshot.business).reduce((sum, b) => sum + b.last1h.fail, 0).toLocaleString()), 'across 8 journeys', Object.values(health.snapshot.business).some((b) => b.last1h.fail > 0) ? '#f59e0b' : '#10b981')}
+              </motion.div>
+            )}
+          </motion.button>
+        );
+      })()}
 
       {/* KPI tiles */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

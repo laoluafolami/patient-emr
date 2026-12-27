@@ -16,6 +16,7 @@ import {
 import { nextPatientId } from '../utils/patientId';
 import { resolvePatientAccess } from '../utils/access';
 import { findAccountByEmail, isUniqueViolation } from '../utils/accountLookup';
+import { businessOutcome } from '../observability/middleware';
 
 const router = Router();
 router.use(authenticate);
@@ -230,7 +231,7 @@ router.post('/', reception, async (req: Request, res: Response, next: NextFuncti
 });
 
 // POST /api/visits/patients — register a new patient at front desk (with HMO details)
-router.post('/patients', reception, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/patients', reception, businessOutcome('patient_registration'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const firstName = requireString(req.body.firstName, 'First name').slice(0, 80);
     const lastName = requireString(req.body.lastName, 'Last name').slice(0, 80);

@@ -1,4 +1,5 @@
 import nodemailer, { Transporter } from 'nodemailer';
+import { recordBusinessEvent } from '../observability/store';
 
 /** Escape a value before placing it in HTML (names and other fields can contain markup). */
 export const escapeHtml = (value: string | number): string =>
@@ -66,6 +67,7 @@ const getTransporter = (): Promise<Transporter> => {
  * and swallowed in development, but throws in production.
  */
 export const sendEmail = async (options: EmailOptions): Promise<string | null> => {
+  const started = process.hrtime.bigint();
   try {
     const transporter = await getTransporter();
 
@@ -77,12 +79,15 @@ export const sendEmail = async (options: EmailOptions): Promise<string | null> =
       text: options.text,
     });
 
+    recordBusinessEvent('email', true, { durationMs: Number(process.hrtime.bigint() - started) / 1_000_000 });
     const previewUrl = nodemailer.getTestMessageUrl(info) || null;
     if (previewUrl && process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test') {
       console.log('📧 Email preview:', previewUrl);
     }
     return previewUrl;
   } catch (error) {
+    const code = String((error as { code?: unknown })?.code || 'send_failed').replace(/[^A-Za-z0-9_]/g, '').slice(0, 32);
+    recordBusinessEvent('email', false, { durationMs: Number(process.hrtime.bigint() - started) / 1_000_000, code: `smtp_${code}` });
     console.error('Failed to send email:', error);
     // Don't throw — email failure shouldn't break the auth flow in dev
     if (process.env.NODE_ENV === 'production') {
