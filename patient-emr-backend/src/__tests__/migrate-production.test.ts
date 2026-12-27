@@ -31,4 +31,15 @@ describe('production database baseline', () => {
       expect(fs.existsSync(path.join(repoRoot, 'prisma', 'migrations', folder, 'migration.sql'))).toBe(true);
     });
   });
+
+  it('ships an idempotent setup for the number sequences Prisma cannot model', () => {
+    const sequenceMigration = fs.readFileSync(
+      path.join(repoRoot, 'prisma', 'migrations', '20261231000003_ensure_number_sequences', 'migration.sql'),
+      'utf8',
+    );
+    expect(sequenceMigration).toContain('CREATE SEQUENCE "patient_chart_number_seq"');
+    expect(sequenceMigration).toContain('CREATE SEQUENCE invoice_number_seq');
+    expect(sequenceMigration).toContain("to_regclass('public.patient_chart_number_seq') IS NULL");
+    expect(sequenceMigration).toContain("to_regclass('public.invoice_number_seq') IS NULL");
+  });
 });
