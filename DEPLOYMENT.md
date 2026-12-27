@@ -303,26 +303,30 @@ MediCore is a shared-database, multi-tenant platform: every clinic's rows live i
 | Restore | `medicore-pg → Restore` → choose *Point-in-time* and a timestamp → creates a new server → test it, then point `DATABASE_URL` at it (or restore under maintenance) |
 | RPO / RTO target | 5–15 minutes / ≤ 4 hours |
 
-### Off-site copy with the repository script
+### Daily off-site copy (implemented): GitHub Actions → Azure Blob Storage
 
-The Azure backups live in Azure. For an independent copy (and to keep the promise of 12 monthly archives), run the existing script from your own computer or anytime on a schedule:
+The workflow `.github/workflows/database-backup.yml` runs **every day at 02:15 UTC (03:15 Nigeria time)** and can also be started by hand from **GitHub → Actions → Database backup → Run workflow**. It:
 
-```bash
-cd patient-emr/patient-emr-backend
-DATABASE_URL='postgresql://medicoreadmin:…@medicore-pg.postgres.database.azure.com:5432/medicore?sslmode=require' \
-BACKUP_DIR="$HOME/medicore-backups" BACKUP_PASSPHRASE='a long passphrase kept elsewhere' \
-./scripts/backup-db.sh          # writes an encrypted .dump, verifies it with pg_restore --list, writes .sha256
-```
+1. Signs in to Azure with the GitHub secret `AZURE_CREDENTIALS` (service principal `medicore-backup-github`, least-privilege custom role `MediCore Backup Workflow Operator` in `medicore-prod`, plus `Storage Blob Data Contributor` on the backup storage account only).
+2. Reads `DATABASE_URL` from the `medicore-emr-api` App Service settings.
+3. Opens a firewall rule on `medicore-pg` for the runner's public IP only; the rule is always removed in a final `if: always()` cleanup step.
+4. Runs `scripts/backup-database.sh`: `pg_dump --format=custom --no-owner --no-privileges`, computes SHA-256, uploads the dump and `<dump>.sha256` to the **private** container `database-backups` under `daily/`, then inserts a `SUCCESS` row in `backup_runs`.
+5. Sends a Telegram message with the finish time, duration window, backup size, file name, SHA-256, storage note and workflow link (or a failure warning with the run log link). A failed backup script also records a `FAILED` metadata entry for the message.
+6. The platform-owner **System Health** page reads the latest `SUCCESS` row in `backup_runs`; if the newest success is older than 26 hours, the backup card turns **Stale** and opens a `backup_stale` alert.
 
-Variables: `BACKUP_DIR` (default `/var/backups/medicore`), `UPLOAD_DIR` (point it at a copy of `/home/medicore/uploads` downloaded from App Service), `RETENTION_DAILY=35`, `RETENTION_MONTHLY=12`, `BACKUP_PASSPHRASE`, `BACKUP_REMOTE` (`s3://…` or an rclone remote). Use `pg_dump` **16 or newer** locally to match the server.
+Storage: account `medicoreemrbackups` (Central US, Standard LRS, HTTPS-only, TLS 1.2, public blob access disabled). A lifecycle rule deletes `daily/` blobs after **30 days** (the matching `.sha256` files too). The signed-in Azure user and the backup service principal can read/write blobs; nobody else has access.
 
-`./scripts/restore-drill.sh` works the same way against a local PostgreSQL: it restores the dump into a throwaway database, checks the checksum, confirms organisations/users/patient-profiles exist and that migration counts match, then drops it. Record the date and result.
+**Manual run:** GitHub → Actions → **Database backup** → **Run workflow** → select `main`. It finishes in a few minutes; check the run log for `Backup complete` and the System Health backup card for a fresh heartbeat.
+
+**Telegram notifications (optional):** in Telegram, message `@BotFather` → `/newbot` and copy the bot token. Send your new bot any message (for example `/start`), then get your numeric chat ID from `https://api.telegram.org/bot<TOKEN>/getUpdates` (look for `message.chat.id`; use a group chat ID if you want a team channel, or the bot's latest message chat for a direct message). Add two GitHub repository secrets under **Settings → Secrets and variables → Actions**: `TELEGRAM_BOT_TOKEN` (the bot token) and `TELEGRAM_CHAT_ID` (the numeric chat ID). The workflow will send a success or failure notification after every scheduled or manual run; if either secret is missing it logs `Telegram notification skipped` and the backup still runs normally. Never paste the bot token into a workflow file, commit or chat message.
+
+**Limits:** this workflow backs up the **database only**. Uploaded lab-result files on App Service `/home/medicore/uploads` are not part of the dump — copy that folder periodically (for example with Kudu/ZIP or `az webapp deployment source`) until a file-backup job is added. Azure's own 7-day built-in point-in-time backups remain the first line of defence.
 
 ### Restoring the database (disaster recovery runbook)
 
 1. **Declare and inform.** Note the time of the incident (restore target = just before the bad change).
 2. **Stop writes.** App Service → **Stop** (or set an app setting `MAINTENANCE=1` and redeploy) — clients see "temporarily unavailable".
-3. **Restore.** `medicore-pg → Restore → Point-in-time` to the chosen timestamp → new server `medicore-pg-restored`. When ready, either change `DATABASE_URL` in App Service to the restored server and **Save**, or copy data back. Restoring from a dump file: `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction -d <db> <file>.dump` (decrypt with the passphrase first: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in x.dump.enc -out x.dump`).
+3. **Restore.** `medicore-pg → Restore → Point-in-time` to the chosen timestamp → new server `medicore-pg-restored`. When ready, either change `DATABASE_URL` in App Service to the restored server and **Save**, or copy data back. To restore from a daily dump instead (for example after the 7-day Azure window), download it and its checksum with `az storage blob download --account-name medicoreemrbackups --container-name database-backups --name daily/<file>.dump --file restore.dump --auth-mode login` (repeat for `daily/<file>.dump.sha256`), verify with `sha256sum -c`, then load it into a **new empty** database: `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction --dbname="$NEW_DATABASE_URL" restore.dump`. Never restore over the live database; test the restored server first, then repoint `DATABASE_URL`.
 4. **Files.** Uploaded lab results live on `/home/medicore/uploads` — if the App Service itself was lost, restore that folder from your off-site copy (scp/sftp through App Service → Advanced Tools → Kudu, or re-upload).
 5. **Migrations.** `start:prod` runs `migrate deploy` on boot; an older backup simply has the migrations that existed then and the newer ones are applied at startup.
 6. **Smoke-test:** `/health` 200, sign in as owner, open a clinic, open a lab result, request a tenant export.
@@ -427,7 +431,7 @@ Local development is unchanged: `patient-emr-backend/.env` with `PORT=3001`, `CO
 - [ ] Request a tenant export from Admin → Data & Privacy and download the zip
 - [ ] App Service: Always on = On, instance count = 1, HTTPS Only = On, startup command `npm run start:prod`
 - [ ] Postgres firewall allows Azure services; point-in-time restore retention 14 days; take one manual restore test into a throwaway server
-- [ ] Off-site `backup-db.sh` run once; restore drill PASS on local PostgreSQL
+- [ ] GitHub **Database backup** workflow run once and green; blob present in `database-backups/daily/`; System Health backup card **Fresh**; restore drill completed against a throwaway database
 - [ ] Paystack secret + webhook `https://api.task-app.online/api/billing/paystack/webhook` configured before taking payments
 
 ---

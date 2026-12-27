@@ -65,9 +65,13 @@ const pushHistory = (entry: AlertHistoryEntry): void => {
 
 const DURATION_BOUNDS = [50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000];
 
-export const getBackupStatus = (now = Date.now()): BackupStatus => {
+export const getBackupStatus = (now = Date.now(), recordedLastSuccessAt?: Date | string | null): BackupStatus => {
   const maxAgeHours = Number(process.env.BACKUP_MAX_AGE_HOURS) > 0 ? Number(process.env.BACKUP_MAX_AGE_HOURS) : 26;
-  const raw = process.env.BACKUP_LAST_SUCCESS_AT;
+  // A successful run recorded in the database is the primary heartbeat; the environment
+  // value remains as a fallback for simple/manual setups.
+  const raw = recordedLastSuccessAt instanceof Date
+    ? recordedLastSuccessAt.toISOString()
+    : recordedLastSuccessAt || process.env.BACKUP_LAST_SUCCESS_AT;
   if (!raw) return { configured: false, lastSuccessAt: null, ageHours: null, maxAgeHours, stale: false };
   const parsed = new Date(raw);
   if (Number.isNaN(parsed.getTime())) return { configured: false, lastSuccessAt: null, ageHours: null, maxAgeHours, stale: false };
@@ -208,7 +212,7 @@ export const evaluateAlerts = (snapshot: ObservabilitySnapshot, db: DatabaseStat
       message: `The last successful backup heartbeat was ${backup.ageHours} hours ago; the target is at most ${limit} hours.`,
       value: backup.ageHours !== null ? `${backup.ageHours} h ago` : 'Unknown',
       threshold: `Every ${limit} h`,
-      suggestedAction: 'Inspect Azure Database for PostgreSQL Backup and restore and run an on-demand backup or restore drill.',
+      suggestedAction: 'Run the "Database backup" workflow in GitHub Actions, then check Azure Blob Storage and the Azure PostgreSQL built-in backups.',
       actionLabel: 'Open backup settings',
     });
   }
@@ -247,7 +251,7 @@ export const getNotificationConfig = (): NotificationConfig => {
 };
 
 /** Configuration booleans safe to show in the owner dashboard (never secret values). */
-export const getObservabilityConnectors = () => {
+export const getObservabilityConnectors = (backupHeartbeatFromDatabase = false) => {
   const config = getNotificationConfig();
   let azureMonitorUrl: string | null = null;
   const rawMonitor = process.env.AZURE_MONITOR_URL?.trim();
@@ -265,7 +269,7 @@ export const getObservabilityConnectors = () => {
     alertEmail: config.emailEnabled,
     alertWebhook: Boolean(config.webhookUrl),
     alertWebhookSecret: Boolean(config.webhookSecret),
-    backupHeartbeat: Boolean(process.env.BACKUP_LAST_SUCCESS_AT?.trim()),
+    backupHeartbeat: backupHeartbeatFromDatabase || Boolean(process.env.BACKUP_LAST_SUCCESS_AT?.trim()),
     cooldownMinutes: Math.max(5, Number(process.env.ALERT_COOLDOWN_MINUTES) || 30),
     azureMonitorUrl,
   };

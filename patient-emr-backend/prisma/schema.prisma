@@ -1047,3 +1047,19 @@ model Payment {
   @@index([invoiceId])
   @@map("payments")
 }
+
+model BackupRun {
+  id             String   @id @default(cuid())
+  status         String // SUCCESS | FAILED
+  startedAt      DateTime
+  finishedAt     DateTime
+  fileName       String?
+  sizeBytes      Int?
+  checksumSha256 String?
+  storageUrl     String?
+  errorMessage   String?
+  createdAt      DateTime @default(now())
+
+  @@index([status, finishedAt])
+  @@map("backup_runs")
+}

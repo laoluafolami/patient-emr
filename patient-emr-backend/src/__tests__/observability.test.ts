@@ -144,4 +144,20 @@ describe('Observability backend', () => {
     expect(fresh.configured).toBe(true);
     expect(fresh.stale).toBe(false);
   });
+
+  it('prefers the latest successful database backup run over the environment fallback', () => {
+    const now = Date.now();
+    process.env.BACKUP_MAX_AGE_HOURS = '26';
+    process.env.BACKUP_LAST_SUCCESS_AT = new Date(now - 48 * 3_600_000).toISOString();
+
+    const recorded = new Date(now - 3 * 3_600_000);
+    const fresh = getBackupStatus(now, recorded);
+    expect(fresh.configured).toBe(true);
+    expect(fresh.stale).toBe(false);
+    expect(fresh.lastSuccessAt).toBe(recorded.toISOString());
+
+    const overdue = getBackupStatus(now, new Date(now - 30 * 3_600_000));
+    expect(overdue.configured).toBe(true);
+    expect(overdue.stale).toBe(true);
+  });
 });
