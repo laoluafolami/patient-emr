@@ -21,7 +21,6 @@ env:
   AZURE_STORAGE_ACCOUNT: medicoreemrbackups
   AZURE_STORAGE_CONTAINER: database-backups
   BACKUP_PREFIX: daily
-  BACKUP_METADATA_FILE: ${{ runner.temp }}/medicore-backup-metadata.json
 
 jobs:
   backup:
@@ -72,6 +71,8 @@ jobs:
             --only-show-errors -o none
 
       - name: Run backup, upload, and record heartbeat
+        env:
+          BACKUP_METADATA_FILE: ${{ runner.temp }}/medicore-backup-metadata.json
         run: |
           set -euo pipefail
           DATABASE_URL=$(az webapp config appsettings list \
@@ -90,6 +91,7 @@ jobs:
       - name: Send Telegram backup notification
         if: always()
         env:
+          BACKUP_METADATA_FILE: ${{ runner.temp }}/medicore-backup-metadata.json
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
