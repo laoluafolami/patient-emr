@@ -1,10 +1,11 @@
 /**
  * Database preparation step for the production start command (see "start:prod").
  *
- * 1. Empty database  -> create the current schema from prisma/baseline.sql, then record
- *    every folder in prisma/migrations as already applied.
+ * 1. Empty database  -> create the current schema from prisma/baseline.sql, create the
+ *    standalone number sequences Prisma's schema cannot model, then record every folder in
+ *    prisma/migrations as already applied.
  * 2. Schema present but no migration history (e.g. created with `prisma db push`)
- *    -> record every existing migration as applied.
+ *    -> create any missing number sequences, then record every existing migration as applied.
  * 3. Database already under migration control -> do nothing.
  *
  * In all cases `prisma migrate deploy` then applies any migration added after the
@@ -19,12 +20,22 @@ const PRISMA_CLI = path.join('node_modules', 'prisma', 'build', 'index.js');
 const MIGRATIONS_DIR = path.join('prisma', 'migrations');
 const BASELINE_FILE = path.join('prisma', 'baseline.sql');
 const SCHEMA_FILE = path.join('prisma', 'schema.prisma');
+const SEQUENCE_SETUP_FILE = path.join(
+  MIGRATIONS_DIR,
+  '20261231000003_ensure_number_sequences',
+  'migration.sql',
+);
 
 const runPrisma = (args: string[]): void => {
   const result = spawnSync(process.execPath, [PRISMA_CLI, ...args], { stdio: 'inherit', env: process.env });
   if (result.status !== 0) {
     throw new Error(`prisma ${args.join(' ')} failed with exit code ${result.status ?? 'unknown'}`);
   }
+};
+
+/** Create standalone Postgres sequences that the Prisma schema cannot generate. */
+const applySequenceSetup = (): void => {
+  runPrisma(['db', 'execute', '--file', SEQUENCE_SETUP_FILE, '--schema', SCHEMA_FILE]);
 };
 
 export const migrationFolders = (): string[] =>
@@ -42,7 +53,8 @@ export async function prepareDatabase(): Promise<'fresh' | 'untracked' | 'existi
   if (await tableExists('_prisma_migrations')) return 'existing';
 
   if (await tableExists('users')) {
-    console.log('Database has a schema but no migration history — recording the existing migrations as applied.');
+    console.log('Database has a schema but no migration history — creating missing number sequences and recording the existing migrations as applied.');
+    applySequenceSetup();
     for (const folder of migrationFolders()) runPrisma(['migrate', 'resolve', '--applied', folder]);
     return 'untracked';
   }
@@ -51,6 +63,7 @@ export async function prepareDatabase(): Promise<'fresh' | 'untracked' | 'existi
   // `db execute` insists on --schema/--url even when prisma.config.ts supplies the datasource;
   // --schema keeps the password out of the process arguments.
   runPrisma(['db', 'execute', '--file', BASELINE_FILE, '--schema', SCHEMA_FILE]);
+  applySequenceSetup();
   for (const folder of migrationFolders()) runPrisma(['migrate', 'resolve', '--applied', folder]);
   return 'fresh';
 }
