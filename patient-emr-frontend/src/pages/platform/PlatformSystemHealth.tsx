@@ -17,7 +17,7 @@ const AREAS: Array<{ key: ObservabilityBusinessArea; label: string; desc: string
   { key: 'paystack_webhook', label: 'Paystack webhooks', desc: 'Subscription payment callbacks from Paystack', color: '#f59e0b', icon: 'M3 10h18M3 7a2 2 0 012-2h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7z', advice: 'Confirm the webhook URL and signature secret match the Paystack dashboard. 4xx responses are ignored here by design.' },
   { key: 'email', label: 'Email delivery', desc: 'Invites, receipts, alerts and password resets', color: '#f43f5e', icon: 'M4 4h16a2 2 0 012 2v12a2 2 0 01-2 2H4a2 2 0 01-2-2V6a2 2 0 012-2zm18 2l-10 7L2 6', advice: 'Check the SMTP provider (Resend) status, sender domain verification and credentials.' },
   { key: 'background_job', label: 'Renewal job', desc: 'Hourly trial reminders and subscription renewals', color: '#6366f1', icon: 'M12 8v4l3 3M21 12a9 9 0 11-18 0 9 9 0 0118 0z', advice: 'Inspect the latest backend log for the renewal tick and confirm database connectivity.' },
-  { key: 'backup', label: 'Backups', desc: 'Database backup heartbeat', color: '#64748b', icon: 'M4 4h16v5H4zM6 9v11h12V9M10 13h4', advice: 'Set BACKUP_LAST_SUCCESS_AT from your backup job and confirm the Azure PostgreSQL backup policy.' },
+  { key: 'backup', label: 'Backups', desc: 'Daily pg_dump to Azure Blob Storage', color: '#64748b', icon: 'M4 4h16v5H4zM6 9v11h12V9M10 13h4', advice: 'Run the Database backup workflow in GitHub Actions and check Azure Blob Storage; the dashboard reads the latest successful run.' },
 ];
 
 const KPI: React.FC<{ label: string; value: React.ReactNode; hint: string; tone?: 'good' | 'warn' | 'bad' | 'neutral' }> = ({ label, value, hint, tone = 'neutral' }) => {
@@ -342,7 +342,7 @@ export const PlatformSystemHealth: React.FC = () => {
               </span>
             </div>
             <p className="mt-3 text-3xl font-black tabular-nums text-slate-900 dark:text-white">{backup.ageHours !== null ? `${backup.ageHours.toFixed(1)}h` : '—'}</p>
-            <p className="mt-0.5 text-xs text-slate-500">{backup.lastSuccessAt ? `Last success ${formatDateTime(backup.lastSuccessAt)}` : 'No successful backup heartbeat has been recorded.'}</p>
+            <p className="mt-0.5 text-xs text-slate-500">{backup.lastSuccessAt ? `Last success ${formatDateTime(backup.lastSuccessAt)} · Azure Blob Storage, 30-day retention` : 'No successful backup heartbeat has been recorded yet.'}</p>
             <Meter value={backup.ageHours !== null ? Math.min(100, (backup.ageHours / backup.maxAgeHours) * 100) : 0} color={backup.stale ? '#fbbf24' : '#84cc16'} className="mt-4" />
             <p className="mt-1.5 text-[11px] text-slate-500">Alert when older than {backup.maxAgeHours}h</p>
           </GlassCard>

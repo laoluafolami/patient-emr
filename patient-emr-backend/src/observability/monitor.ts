@@ -65,9 +65,15 @@ export interface ObservabilityDashboardPayload {
 
 /** Collects everything the owner System Health page needs, and triggers alert delivery for new issues. */
 export const collectObservability = async (rangeInput: unknown): Promise<ObservabilityDashboardPayload> => {
-  const [eventLoopLagMs, database] = await Promise.all([measureEventLoopLag(), checkDatabase()]);
+  const [eventLoopLagMs, database, latestBackup] = await Promise.all([
+    measureEventLoopLag(),
+    checkDatabase(),
+    // If the heartbeat table is unavailable (e.g. before the migration runs), fall back
+    // to the environment heartbeat instead of breaking the whole dashboard.
+    prisma.backupRun.findFirst({ where: { status: 'SUCCESS' }, orderBy: { finishedAt: 'desc' }, select: { finishedAt: true } }).catch(() => null),
+  ]);
   const snapshot = getObservabilitySnapshot(rangeInput, eventLoopLagMs);
-  const backup = getBackupStatus();
+  const backup = getBackupStatus(Date.now(), latestBackup?.finishedAt);
   const alerts = evaluateAlerts(snapshot, database, backup);
   void syncAlertNotifications(alerts).catch((error) => console.error('Alert notification sync failed:', (error as Error)?.message));
   return {
@@ -77,7 +83,7 @@ export const collectObservability = async (rangeInput: unknown): Promise<Observa
     backup,
     alerts,
     alertHistory: getAlertHistory(),
-    connectors: getObservabilityConnectors(),
+    connectors: getObservabilityConnectors(backup.configured),
   };
 };
 
