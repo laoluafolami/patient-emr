@@ -16,13 +16,15 @@ jest.mock('../../services/saasService', () => {
     platformService: {
       observability: jest.fn(),
       testAlert: jest.fn(),
+      backups: jest.fn(),
+      runBackup: jest.fn(),
     },
   };
 });
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { platformService } = require('../../services/saasService') as {
-  platformService: { observability: jest.Mock; testAlert: jest.Mock };
+  platformService: { observability: jest.Mock; testAlert: jest.Mock; backups: jest.Mock; runBackup: jest.Mock };
 };
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { PlatformSystemHealth } = require('./PlatformSystemHealth') as typeof import('./PlatformSystemHealth');
@@ -89,6 +91,12 @@ describe('PlatformSystemHealth', () => {
     mockRole = 'PLATFORM_OWNER';
     platformService.observability.mockReset();
     platformService.testAlert.mockReset();
+    platformService.backups.mockReset();
+    platformService.runBackup.mockReset();
+    platformService.backups.mockResolvedValue({
+      configured: true, missingSetting: null, cooldownMinutes: 10, nextAllowedAt: null, ref: 'main',
+      runs: [{ id: 'r1', status: 'SUCCESS', startedAt: '2026-12-18T03:11:20.000Z', finishedAt: '2026-12-18T03:12:00.000Z', durationSeconds: 40, fileName: 'daily/medicore-20261218T031120Z.dump', sizeBytes: 128352, checksumSha256: 'c277d5c8495b2e37f826cd8681a42d72473f912f4f41cfd131592c9558d959a9', storageUrl: null, errorMessage: null }],
+    });
   });
 
   it('shows an operational overview with real KPIs, journeys and no active alerts', async () => {
@@ -184,5 +192,34 @@ describe('PlatformSystemHealth', () => {
 
     expect(await within(dialog).findByText(/Enter a valid email address/)).toBeInTheDocument();
     expect(platformService.testAlert).not.toHaveBeenCalled();
+  });
+
+  it('shows backup history and starts a manual backup from the fly-out', async () => {
+    platformService.observability.mockResolvedValue(buildPayload());
+    platformService.runBackup.mockResolvedValue({ dispatched: true, ref: 'main', workflow: 'database-backup.yml', actionsUrl: 'https://github.com/laoluafolami/patient-emr/actions', nextAllowedAt: '2026-12-18T10:20:00.000Z' });
+    render(<PlatformSystemHealth />);
+    await screen.findByText('All systems operational');
+
+    await userEvent.click(screen.getByRole('button', { name: /backups & run now/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/daily\/medicore-20261218T031120Z\.dump/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/125\.3 KB/)).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: /run backup now/i }));
+    await waitFor(() => expect(platformService.runBackup).toHaveBeenCalledTimes(1));
+    expect(await within(dialog).findByText('Backup workflow started.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: /Watch progress/i })).toHaveAttribute('href', 'https://github.com/laoluafolami/patient-emr/actions');
+  });
+
+  it('disables manual backup and explains the missing setting when not configured', async () => {
+    platformService.observability.mockResolvedValue(buildPayload());
+    platformService.backups.mockResolvedValue({ configured: false, missingSetting: 'GITHUB_BACKUP_TOKEN', cooldownMinutes: 10, nextAllowedAt: null, ref: 'main', runs: [] });
+    render(<PlatformSystemHealth />);
+    await screen.findByText('All systems operational');
+
+    await userEvent.click(screen.getByRole('button', { name: /backups & run now/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('GITHUB_BACKUP_TOKEN')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /run backup now/i })).toBeDisabled();
   });
 });

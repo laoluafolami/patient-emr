@@ -9,6 +9,7 @@ import { EmergencyAccessPage } from './EmergencyAccessPage';
 import { SettingsPage } from './SettingsPage';
 import ClinicSetupPage from './ClinicSetupPage';
 import SubscriptionPage from './SubscriptionPage';
+import { BackupDataPage } from './BackupDataPage';
 import { ProfilePage } from '../shared/ProfilePage';
 import { ChangePasswordPage } from '../shared/ChangePasswordPage';
 import { SecurityPage } from '../shared/SecurityPage';
@@ -78,6 +79,13 @@ const navItems: NavItem[] = [
     icon: <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>,
   },
   {
+    id: 'backup-data',
+    label: 'Backup & Data',
+    path: '/admin/backup-data',
+    section: 'Configuration',
+    icon: <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7c0-1.657 3.582-3 8-3s8 1.343 8 3-3.582 3-8 3-8-1.343-8-3zm0 0v5c0 1.657 3.582 3 8 3s8-1.343 8-3V7m-16 5v5c0 1.657 3.582 3 8 3s8-1.343 8-3v-5" /></svg>,
+  },
+  {
     id: 'settings',
     label: 'Settings',
     path: '/admin/settings',
@@ -100,6 +108,7 @@ export const AdminPortal: React.FC = () => (
       <Route path="billing"    element={<Navigate to="/accounts/billing" replace />} />
       <Route path="claims"     element={<Navigate to="/accounts/claims" replace />} />
       <Route path="settings"   element={<SettingsPage />} />
+      <Route path="backup-data" element={<BackupDataPage />} />
       <Route path="profile"    element={<ProfilePage />} />
       <Route path="change-password" element={<ChangePasswordPage />} />
       <Route path="security" element={<SecurityPage />} />

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { apiErrorMessage, formatDateTime, ObservabilityBusinessArea, ObservabilityPayload, ObservabilityRange, platformService } from '../../services/saasService';
+import { apiErrorMessage, BackupDispatchResult, BackupHistory, formatDateTime, ObservabilityBusinessArea, ObservabilityPayload, ObservabilityRange, platformService } from '../../services/saasService';
 import { useAuth } from '../../context/AuthContext';
 import { CountUp, ErrorNote, Flyout, GlassCard, Skeleton, Stagger, buttonGhost, buttonPrimary, inputCls } from '../../components/platform/ui';
 import { EASE_OUT } from '../../components/motion';
@@ -39,6 +39,12 @@ const severityStyle = (s: string) => s === 'critical'
 
 const fmtMs = (n: number) => `${n >= 1000 ? (n / 1000).toFixed(2) + ' s' : Math.round(n) + ' ms'}`;
 
+const fmtBytes = (n: number | null) => {
+  if (n === null || n === undefined) return '—';
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+};
+
 export const PlatformSystemHealth: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -54,6 +60,38 @@ export const PlatformSystemHealth: React.FC = () => {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<Awaited<ReturnType<typeof platformService.testAlert>> | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const [backupHistory, setBackupHistory] = useState<BackupHistory | null>(null);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<BackupDispatchResult | null>(null);
+
+  const loadBackups = useCallback(async () => {
+    try {
+      setBackupHistory(await platformService.backups());
+    } catch {
+      // History is supplementary; keep the main health view usable if it fails.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOwner) void loadBackups();
+  }, [isOwner, reloadKey, loadBackups]);
+
+  const triggerBackup = useCallback(async () => {
+    setBackupBusy(true); setBackupError(null); setBackupNotice(null);
+    try {
+      const result = await platformService.runBackup();
+      setBackupNotice(result);
+      await loadBackups();
+      // The workflow takes a minute or two; refresh again so the new run appears.
+      window.setTimeout(() => { void loadBackups(); }, 45_000);
+    } catch (e) {
+      setBackupError(apiErrorMessage(e, 'The backup could not be started.'));
+    } finally {
+      setBackupBusy(false);
+    }
+  }, [loadBackups]);
 
   useEffect(() => {
     let cancelled = false;
@@ -345,6 +383,16 @@ export const PlatformSystemHealth: React.FC = () => {
             <p className="mt-0.5 text-xs text-slate-500">{backup.lastSuccessAt ? `Last success ${formatDateTime(backup.lastSuccessAt)} · Azure Blob Storage, 30-day retention` : 'No successful backup heartbeat has been recorded yet.'}</p>
             <Meter value={backup.ageHours !== null ? Math.min(100, (backup.ageHours / backup.maxAgeHours) * 100) : 0} color={backup.stale ? '#fbbf24' : '#84cc16'} className="mt-4" />
             <p className="mt-1.5 text-[11px] text-slate-500">Alert when older than {backup.maxAgeHours}h</p>
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => { setBackupError(null); setBackupNotice(null); setBackupOpen(true); if (!backupHistory) void loadBackups(); }}
+                className={`${buttonGhost} mt-4 w-full justify-center`}
+              >
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" /></svg>
+                Backups &amp; run now
+              </button>
+            )}
           </GlassCard>
 
           <GlassCard delay={0.18} className="p-5">
@@ -536,6 +584,77 @@ export const PlatformSystemHealth: React.FC = () => {
             <button type="button" onClick={() => { void sendTest(); }} disabled={testing} className={buttonPrimary}>
               {testing ? <><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />Sending…</> : 'Send test alert'}
             </button>
+          </div>
+        </div>
+      </Flyout>
+
+      {/* Database backups fly-out */}
+      <Flyout open={backupOpen} onClose={() => setBackupOpen(false)} title="Database backups" subtitle="Daily pg_dump to Azure Blob Storage · platform owner only" width="max-w-lg">
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 dark:border-white/10 p-4">
+            <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              A backup dumps the entire MediCore database and uploads it privately to Azure Blob Storage over an encrypted connection. Only the platform owner can start or restore backups, and every manual run is recorded in the audit log.
+            </p>
+            {backupHistory && !backupHistory.configured && (
+              <p className="mt-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-200">
+                Manual backups are not configured yet. {backupHistory.missingSetting ? <>Missing app setting: <span className="font-mono font-semibold">{backupHistory.missingSetting}</span>.</> : 'Backup settings are missing.'} Scheduled backups still run in GitHub Actions.
+              </p>
+            )}
+            {backupHistory?.configured && (
+              <p className="mt-3 text-[11px] text-slate-500">
+                Runs the workflow <span className="font-mono">{backupHistory.ref}</span> branch · {backupHistory.cooldownMinutes}-minute cooldown between manual runs
+                {backupHistory.nextAllowedAt && new Date(backupHistory.nextAllowedAt).getTime() > Date.now() && <> · next allowed {formatDateTime(backupHistory.nextAllowedAt)}</>}
+              </p>
+            )}
+            {backupError && <div className="mt-3"><ErrorNote message={backupError} /></div>}
+            {backupNotice && (
+              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mt-3 rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-200">
+                <p className="font-bold">Backup workflow started.</p>
+                <p className="mt-1">It usually finishes in one to two minutes. This page will list the new run shortly.</p>
+                <a href={backupNotice.actionsUrl} target="_blank" rel="noreferrer" className="mt-1.5 inline-block font-bold underline underline-offset-2">Watch progress on GitHub Actions →</a>
+              </motion.div>
+            )}
+            <button
+              type="button"
+              onClick={() => { void triggerBackup(); }}
+              disabled={backupBusy || !backupHistory?.configured}
+              className={`${buttonPrimary} mt-4 w-full justify-center disabled:cursor-not-allowed disabled:opacity-50`}
+            >
+              {backupBusy ? <><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />Starting backup…</> : 'Run backup now'}
+            </button>
+          </div>
+
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Recent backup runs</h3>
+            {!backupHistory && <div className="mt-2 space-y-2"><Skeleton className="h-14" /><Skeleton className="h-14" /></div>}
+            {backupHistory && backupHistory.runs.length === 0 && <p className="mt-2 text-sm text-slate-500">No backup runs recorded yet.</p>}
+            <div className="mt-2 space-y-2">
+              {backupHistory?.runs.map((run, i) => {
+                const ok = /success/i.test(run.status);
+                const bad = /fail|error|cancel/i.test(run.status);
+                return (
+                  <motion.div
+                    key={run.id}
+                    initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.04 }}
+                    className="rounded-xl border border-slate-200 dark:border-white/10 px-3.5 py-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${ok ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' : bad ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' : 'bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'}`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-emerald-500' : bad ? 'bg-rose-500' : 'bg-sky-500'}`} />
+                        {run.status}
+                      </span>
+                      <span className="text-[11px] tabular-nums text-slate-500">{run.durationSeconds}s</span>
+                    </div>
+                    <p className="mt-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">{formatDateTime(run.startedAt)}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      {run.fileName ? <span className="font-mono">{run.fileName}</span> : 'No file recorded'} · {fmtBytes(run.sizeBytes)}
+                    </p>
+                    {run.checksumSha256 && <p className="mt-1 truncate font-mono text-[10px] text-slate-400" title={run.checksumSha256}>sha256 {run.checksumSha256.slice(0, 16)}…</p>}
+                    {run.errorMessage && <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-300">{run.errorMessage}</p>}
+                  </motion.div>
+                );
+              })}
+            </div>
           </div>
         </div>
       </Flyout>

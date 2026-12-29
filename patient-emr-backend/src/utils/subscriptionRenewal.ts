@@ -3,8 +3,75 @@ import prisma from '../lib/prisma';
 import { runUnscoped } from '../lib/tenant';
 import { loadPlatformSettings } from './subscription';
 import { applySubscriptionPayment, markOrganisationPastDue, newReceiptNumber } from './platformBilling';
-import { sendEmail } from './email';
+import { sendEmail, escapeHtml } from './email';
 import { recordBusinessEvent } from '../observability/store';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Returns the reminder stage for a trial ending within 7 days, or null when none is due. */
+const trialReminderStage = (trialEndsAt: Date, now: Date): '7D' | '3D' | '1D' | 'EXPIRED' | null => {
+  const msLeft = trialEndsAt.getTime() - now.getTime();
+  // Only email about an expiry once, shortly after it happens; ancient lapsed trials stay silent.
+  if (msLeft <= 0) return msLeft >= -14 * DAY_MS ? 'EXPIRED' : null;
+  const daysLeft = Math.ceil(msLeft / DAY_MS);
+  if (daysLeft <= 1) return '1D';
+  if (daysLeft <= 3) return '3D';
+  if (daysLeft <= 7) return '7D';
+  return null;
+};
+
+const sendTrialReminder = async (org: {
+  id: string; name: string; displayName: string | null; billingEmail: string | null; trialEndsAt: Date | null;
+}, now: Date): Promise<boolean> => {
+  if (!org.trialEndsAt) return false;
+  const stage = trialReminderStage(org.trialEndsAt, now);
+  if (!stage) return false;
+  const action = `TRIAL_REMINDER_${stage}`;
+  const alreadySent = await runUnscoped(() =>
+    prisma.activityLog.findFirst({ where: { organisationId: org.id, action, resourceId: org.id }, select: { id: true } })
+  );
+  if (alreadySent) return false;
+
+  let recipient = org.billingEmail;
+  if (!recipient) {
+    const admin = await runUnscoped(() =>
+      prisma.user.findFirst({ where: { organisationId: org.id, role: 'ADMIN', status: 'ACTIVE' }, select: { email: true }, orderBy: { createdAt: 'asc' } })
+    );
+    recipient = admin?.email ?? null;
+  }
+  if (!recipient) return false;
+
+  const clinicName = org.displayName || org.name;
+  const dateText = org.trialEndsAt.toUTCString().slice(0, 16);
+  const subject = stage === 'EXPIRED'
+    ? `Your ${clinicName} free trial has ended`
+    : `Your ${clinicName} free trial ends in ${stage.replace('D', stage === '1D' ? ' day' : ' days')}`;
+  const body = stage === 'EXPIRED'
+    ? `<p>Hi,</p><p>The free trial for <strong>${escapeHtml(clinicName)}</strong> ended on ${escapeHtml(dateText)}. Choose a plan to restore access for your team and patients.</p>`
+    : `<p>Hi,</p><p>The free trial for <strong>${escapeHtml(clinicName)}</strong> ends on <strong>${escapeHtml(dateText)}</strong>. Choose a plan before then to keep your clinic running without interruption.</p>`;
+
+  await sendEmail({
+    to: recipient,
+    subject,
+    html: `<div style="font-family:Segoe UI,Arial,sans-serif;color:#0f172a;line-height:1.6"><h2 style="margin:0 0 12px">MediCore EMR</h2>${body}<p>Sign in and open <strong>Subscription</strong> to pick a plan.</p><p style="color:#64748b;font-size:12px">You are receiving this service email because you are the billing contact for this clinic.</p></div>`,
+    text: stage === 'EXPIRED'
+      ? `The free trial for ${clinicName} ended on ${dateText}. Sign in and open Subscription to choose a plan.`
+      : `The free trial for ${clinicName} ends on ${dateText}. Sign in and open Subscription to choose a plan before then.`,
+  });
+
+  await runUnscoped(() =>
+    prisma.activityLog.create({
+      data: {
+        organisationId: org.id,
+        action,
+        resource: 'organisation',
+        resourceId: org.id,
+        details: JSON.stringify({ stage, trialEndsAt: org.trialEndsAt, recipient }),
+      },
+    })
+  );
+  return true;
+};
 
 /**
  * Periodic billing housekeeping for platform subscriptions, run inside the API process:
@@ -35,8 +102,8 @@ const paystack = async (path: string, body?: unknown): Promise<any> => {
   }
 };
 
-export const runSubscriptionRenewals = async (now: Date = new Date()): Promise<{ renewed: number; pastDue: number; cancelled: number; suspended: number }> => {
-  const summary = { renewed: 0, pastDue: 0, cancelled: 0, suspended: 0 };
+export const runSubscriptionRenewals = async (now: Date = new Date()): Promise<{ renewed: number; pastDue: number; cancelled: number; suspended: number; reminders: number }> => {
+  const summary = { renewed: 0, pastDue: 0, cancelled: 0, suspended: 0, reminders: 0 };
   const settings = await loadPlatformSettings();
 
   // 1. Suspended once the grace period after a failed renewal has passed.
@@ -61,7 +128,14 @@ export const runSubscriptionRenewals = async (now: Date = new Date()): Promise<{
     const org = sub.organisation;
     if (org.id === 'org_platform' || org.id === 'org_default') continue;
 
-    if (sub.status === 'TRIALING') continue; // the trial gate in the auth guard handles expiry
+    if (sub.status === 'TRIALING') {
+      try {
+        if (await sendTrialReminder(org, now)) summary.reminders += 1;
+      } catch (error) {
+        console.error(`Trial reminder failed for organisation ${org.id}:`, error);
+      }
+      continue;
+    }
 
     if (sub.periodEnd.getTime() > now.getTime()) continue;
 

@@ -809,6 +809,132 @@ router.post(
   })
 );
 
+const BACKUP_COOLDOWN_MS = 10 * 60 * 1000;
+
+const backupConfig = () => {
+  const token = (process.env.GITHUB_BACKUP_TOKEN || '').trim();
+  const repo = (process.env.GITHUB_BACKUP_REPO || 'laoluafolami/patient-emr').trim();
+  const workflow = (process.env.GITHUB_BACKUP_WORKFLOW || 'database-backup.yml').trim();
+  const ref = (process.env.GITHUB_BACKUP_REF || 'main').trim();
+  return {
+    token,
+    repo,
+    workflow,
+    ref,
+    valid: /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) && /^[A-Za-z0-9_.-]+$/.test(workflow) && /^[A-Za-z0-9_./-]+$/.test(ref),
+  };
+};
+
+const shapeBackupRun = (run: {
+  id: string; status: string; startedAt: Date; finishedAt: Date; fileName: string | null;
+  sizeBytes: number | null; checksumSha256: string | null; storageUrl: string | null; errorMessage: string | null; createdAt: Date;
+}) => ({
+  id: run.id,
+  status: run.status,
+  startedAt: run.startedAt,
+  finishedAt: run.finishedAt,
+  durationSeconds: Math.max(0, Math.round((run.finishedAt.getTime() - run.startedAt.getTime()) / 1000)),
+  fileName: run.fileName,
+  sizeBytes: run.sizeBytes,
+  checksumSha256: run.checksumSha256,
+  storageUrl: run.storageUrl,
+  errorMessage: run.errorMessage,
+});
+
+// ---------------------------------------------------------------- backups
+
+router.get(
+  '/backups',
+  ownerOnly,
+  unscoped(async (_req, res) => {
+    const config = backupConfig();
+    const now = Date.now();
+    const [runs, lastDispatch] = await Promise.all([
+      prisma.backupRun.findMany({ orderBy: [{ finishedAt: 'desc' }, { createdAt: 'desc' }], take: 25 }),
+      prisma.platformAuditLog.findFirst({ where: { action: 'BACKUP_MANUAL_TRIGGERED' }, orderBy: { createdAt: 'desc' } }),
+    ]);
+    const nextAllowedAt = lastDispatch ? new Date(lastDispatch.createdAt.getTime() + BACKUP_COOLDOWN_MS) : null;
+    ok(res, {
+      configured: Boolean(config.token) && config.valid,
+      missingSetting: !config.token ? 'GITHUB_BACKUP_TOKEN' : !config.valid ? 'GITHUB_BACKUP_* (invalid format)' : null,
+      cooldownMinutes: BACKUP_COOLDOWN_MS / 60000,
+      nextAllowedAt: nextAllowedAt && nextAllowedAt.getTime() > now ? nextAllowedAt.toISOString() : null,
+      ref: config.ref,
+      runs: runs.map(shapeBackupRun),
+    });
+  })
+);
+
+router.post(
+  '/backups/run',
+  ownerOnly,
+  unscoped(async (req, res) => {
+    const config = backupConfig();
+    if (!config.token) {
+      throw new ApiError(503, 'Manual backups are not configured yet. Add GITHUB_BACKUP_TOKEN to the API app settings.');
+    }
+    if (!config.valid) {
+      throw new ApiError(503, 'Backup settings GITHUB_BACKUP_REPO, GITHUB_BACKUP_WORKFLOW or GITHUB_BACKUP_REF are invalid.');
+    }
+    const now = new Date();
+    const recent = await prisma.platformAuditLog.findFirst({
+      where: { action: 'BACKUP_MANUAL_TRIGGERED', createdAt: { gt: new Date(now.getTime() - BACKUP_COOLDOWN_MS) } },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (recent) {
+      const nextAllowedAt = new Date(recent.createdAt.getTime() + BACKUP_COOLDOWN_MS);
+      const waitMinutes = Math.max(1, Math.ceil((nextAllowedAt.getTime() - now.getTime()) / 60000));
+      throw new ApiError(429, `A manual backup was started recently. Please wait ${waitMinutes} minute${waitMinutes === 1 ? '' : 's'} before starting another.`);
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    let response: globalThis.Response;
+    try {
+      response = await fetch(
+        `https://api.github.com/repos/${config.repo}/actions/workflows/${encodeURIComponent(config.workflow)}/dispatches`,
+        {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            Authorization: `Bearer ${config.token}`,
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'Content-Type': 'application/json',
+            'User-Agent': 'medicore-emr-api',
+          },
+          body: JSON.stringify({ ref: config.ref }),
+        }
+      );
+    } catch (error: any) {
+      throw new ApiError(502, error?.name === 'AbortError' ? 'GitHub took too long to accept the backup request.' : 'Could not reach GitHub to start the backup workflow.');
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!response.ok) {
+      const status = response.status;
+      console.error(`Backup workflow dispatch failed: GitHub ${status}`);
+      if (status === 401 || status === 403) throw new ApiError(502, 'GitHub refused the backup trigger. Check that GITHUB_BACKUP_TOKEN has Actions read/write permission on the repository.');
+      if (status === 404) throw new ApiError(502, 'The backup workflow could not be found on GitHub. Check GITHUB_BACKUP_REPO, GITHUB_BACKUP_WORKFLOW and GITHUB_BACKUP_REF.');
+      throw new ApiError(502, 'GitHub could not start the backup workflow. Please try again shortly.');
+    }
+
+    await logPlatformAudit(req, 'BACKUP_MANUAL_TRIGGERED', 'backup', null, {
+      repo: config.repo,
+      workflow: config.workflow,
+      ref: config.ref,
+    });
+    ok(res, {
+      dispatched: true,
+      ref: config.ref,
+      workflow: config.workflow,
+      actionsUrl: `https://github.com/${config.repo}/actions/workflows/${encodeURIComponent(config.workflow)}`,
+      nextAllowedAt: new Date(now.getTime() + BACKUP_COOLDOWN_MS).toISOString(),
+    });
+  })
+);
+
 // ---------------------------------------------------------------- platform settings & audit
 
 router.get(
