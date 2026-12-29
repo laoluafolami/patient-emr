@@ -107,6 +107,36 @@ export interface TestAlertResult {
   detail?: string;
 }
 
+export interface BackupRun {
+  id: string;
+  status: string;
+  startedAt: string;
+  finishedAt: string;
+  durationSeconds: number;
+  fileName: string | null;
+  sizeBytes: number | null;
+  checksumSha256: string | null;
+  storageUrl: string | null;
+  errorMessage: string | null;
+}
+
+export interface BackupHistory {
+  configured: boolean;
+  missingSetting: string | null;
+  cooldownMinutes: number;
+  nextAllowedAt: string | null;
+  ref: string;
+  runs: BackupRun[];
+}
+
+export interface BackupDispatchResult {
+  dispatched: boolean;
+  ref: string;
+  workflow: string;
+  actionsUrl: string;
+  nextAllowedAt: string;
+}
+
 export interface SignupPayload {
   clinicName: string;
   adminFirstName: string;
@@ -212,6 +242,8 @@ export const platformService = {
     unwrap<ObservabilityPayload>(apiClient.get('/platform/observability', { params: { range } })),
   testAlert: (recipient?: string) =>
     unwrap<TestAlertResult>(apiClient.post('/platform/observability/test-alert', recipient ? { recipient } : {})),
+  backups: () => unwrap<BackupHistory>(apiClient.get('/platform/backups')),
+  runBackup: () => unwrap<BackupDispatchResult>(apiClient.post('/platform/backups/run')),
   clinics: (params?: Record<string, string | number>) =>
     unwrap<{ rows: any[]; pagination: { page: number; limit: number; total: number; pages: number } }>(apiClient.get('/platform/clinics', { params })),
   clinic: (id: string) => unwrap<any>(apiClient.get(`/platform/clinics/${id}`)),

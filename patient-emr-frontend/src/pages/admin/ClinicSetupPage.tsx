@@ -64,7 +64,7 @@ const CheckItem: React.FC<{ ok: boolean; children: React.ReactNode }> = ({ ok, c
 );
 
 const ClinicSetupPage: React.FC = () => {
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const toast = useToast();
 
   const { data, loading, error, reload, setData } = useApi<SetupBundle>(async () => {
@@ -133,8 +133,10 @@ const ClinicSetupPage: React.FC = () => {
   const stepTeamDone = invites.length > 0 || teamCount > 1;
   const stepPlanDone = status === 'ACTIVE';
   const stepPatientsDone = patients > 0;
-  const doneCount = [stepProfileDone, stepTeamDone, stepPlanDone, stepPatientsDone].filter(Boolean).length;
-  const progress = Math.round((doneCount / 4) * 100);
+  const stepSecurityDone = Boolean(user?.mfaEnabled);
+  const checklist = [stepProfileDone, stepTeamDone, stepPlanDone, stepPatientsDone, stepSecurityDone];
+  const doneCount = checklist.filter(Boolean).length;
+  const progress = Math.round((doneCount / checklist.length) * 100);
 
   const handleSaveProfile = async () => {
     if (savingProfile || !profileDirty) return;
@@ -212,7 +214,7 @@ const ClinicSetupPage: React.FC = () => {
             <p className="text-white/75 text-xs font-semibold uppercase tracking-wider mb-1">Clinic setup</p>
             <h1 className="font-headline font-bold text-2xl sm:text-3xl mb-2">Welcome, {org.displayName || org.name} 🎉</h1>
             <p className="text-white/85 text-sm">
-              Your workspace is live at <span className="font-mono font-semibold">{org.slug}.medicore.health</span>. Finish these {4 - doneCount === 0 ? 'steps' : `${4 - doneCount} remaining step${4 - doneCount === 1 ? '' : 's'}`} to get your team seeing patients.
+              Your workspace is live at <span className="font-mono font-semibold">{org.slug}.medicore.health</span>. {doneCount === checklist.length ? 'Every setup step is complete — your clinic is ready.' : `Finish these ${checklist.length - doneCount} remaining step${checklist.length - doneCount === 1 ? '' : 's'} to get your team seeing patients.`}
             </p>
           </div>
           <div className="rounded-2xl bg-white/15 backdrop-blur-sm px-5 py-4 text-center min-w-[150px]">
@@ -436,14 +438,14 @@ const ClinicSetupPage: React.FC = () => {
               <ul className="grid sm:grid-cols-2 gap-2.5 mb-5">
                 <CheckItem ok={stepProfileDone}>Clinic name, logo &amp; brand colour set</CheckItem>
                 <CheckItem ok={stepTeamDone}>At least one team member invited</CheckItem>
-                <CheckItem ok={stepPlanDone}>Paid plan activated (or on trial — no rush)</CheckItem>
+                <CheckItem ok={stepPlanDone}>{stepPlanDone ? 'Paid plan activated' : `Paid plan activated — currently ${status === 'TRIALING' ? `on trial${trialDaysLeft > 0 ? `, ${trialDaysLeft} day${trialDaysLeft === 1 ? '' : 's'} left` : ''}` : status.toLowerCase()}`}</CheckItem>
                 <CheckItem ok={stepPatientsDone}>First patient registered ({patients} total)</CheckItem>
-                <CheckItem ok={false}>Front desk trained on check-in &amp; billing</CheckItem>
-                <CheckItem ok={false}>Opening hours &amp; rooms configured</CheckItem>
+                <CheckItem ok={stepSecurityDone}>Two-factor authentication enabled on your account</CheckItem>
               </ul>
               <div className="flex flex-wrap gap-2">
                 <Link to="/admin/users" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/20 hover:bg-primary-100 dark:hover:bg-primary-900/40 transition-colors">Manage staff →</Link>
                 <Link to="/admin/settings" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/20 hover:bg-primary-100 dark:hover:bg-primary-900/40 transition-colors">Clinic settings →</Link>
+                <Link to="/admin/security" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/20 hover:bg-primary-100 dark:hover:bg-primary-900/40 transition-colors">Set up 2FA →</Link>
                 <Link to="/admin/dashboard" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm text-white bg-neutral-900 dark:bg-white dark:text-neutral-900 hover:opacity-90 transition-opacity">Go to dashboard →</Link>
               </div>
             </div>

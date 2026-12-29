@@ -687,6 +687,15 @@ export const organisationService = {
       '/organisation',
       typeof payload === 'string' ? { name: payload } : payload
     )).data,
+  exportData: async (): Promise<{ blob: Blob; filename: string }> => {
+    const response = await apiClient.get('/organisation/export', { responseType: 'blob', timeout: 120000 });
+    const disposition = String(response.headers?.['content-disposition'] || '');
+    const match = /filename="([^"]+)"/i.exec(disposition);
+    return {
+      blob: response.data as Blob,
+      filename: match?.[1] || 'clinic-export.json',
+    };
+  },
 };
 
 export const systemService = {

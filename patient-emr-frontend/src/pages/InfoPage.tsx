@@ -119,7 +119,7 @@ const TOPICS: Record<InfoTopic, InfoContent> = {
       {
         heading: 'How is our data protected and backed up?',
         body: [
-          'Data is stored in an isolated database per deployment, encrypted in transit and protected by role-based access, audit logs and session controls. Platform backups are managed by the platform owner, and administrators can request a full clinic data export at any time.',
+          'Data is stored in a shared multi-tenant database with strict per-clinic isolation, encrypted in transit and protected by role-based access, audit logs and session controls. Automated platform backups are managed by the platform owner, and clinic administrators can download a full clinic data export from Backup & Data at any time.',
         ],
       },
       {
